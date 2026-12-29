@@ -5,7 +5,7 @@ import json
 import re
 from pathlib import Path
 
-from production_policy import independent_reviewer, poster_review_applies
+from production_policy import independent_reviewer, poster_review_applies, recorded, review_key
 from project_state import checked, read
 from workflow_version import require_version
 
@@ -28,6 +28,20 @@ def enabled(plan):
         or brief.get('design_protocol') == 'reference-detail-v2'
         or any(poster_review_applies(plan, slide) for slide in plan.get('slides', []))
     )
+
+
+def check_borrowed_scope(plan):
+    if enabled(plan):
+        return
+    for slide in plan.get('slides', []):
+        use = slide.get('reference_use') or {}
+        if not use.get('pages') or use.get('mode') == 'extend':
+            continue
+        if (use.get('mode') != 'direct' and use.get('scope') == 'accent'
+                and recorded(use.get('scope_basis'))):
+            continue
+        raise ValueError(f"{slide['id']}: review the borrowed page structure with {PROTOCOL}, "
+                         "or identify the actual isolated accent in reference_use.scope and scope_basis")
 
 
 def reference_file(base, location, field):
@@ -75,12 +89,35 @@ def validate_relation(relation, field):
     require_region(relation.get('region'), field + '.region')
     for key in ('observation', 'failure'):
         value = relation.get(key)
-        if not isinstance(value, str) or not value.strip():
+        if not recorded(value):
             raise ValueError(f'{field}.{key} must describe something inspectable in this region')
+    if review_key(relation['failure']) == review_key(relation['observation']):
+        raise ValueError(f'{field}.failure must say what would be lost or broken, not repeat the original observation')
     challenge = relation.get('challenge')
     if ('challenge' not in relation or (challenge is not None
             and (not isinstance(challenge, str) or not PORTABLE_ID.fullmatch(challenge)))):
         raise ValueError(f'{field}.challenge needs an explicit portable pilot challenge ID or null')
+
+
+def structural_checks(entry, label):
+    inspection = entry.get('inspection')
+    if not isinstance(inspection, dict) or not isinstance(inspection.get('scope'), str) or not inspection['scope'].strip():
+        raise ValueError(f'{label}: specify the borrowed scope and what the original actually contains')
+    checks = {}
+    for group, fields in (('labels', ('style', 'anchor')), ('details', ('subject', 'crop', 'caption'))):
+        members = inspection.get(group)
+        if not isinstance(members, dict):
+            raise ValueError(f'{label}: enumerate the actual {group}, using an empty object when outside the borrowed scope')
+        for key, item in members.items():
+            if key not in entry['relations'] or key in checks or not isinstance(item, dict):
+                raise ValueError(f'{label}.{group}.{key}: each independently failing member needs its own original relation')
+            for field in fields:
+                if not isinstance(item.get(field), str) or not item[field].strip():
+                    raise ValueError(f'{label}.{group}.{key}.{field} must identify the original location or role')
+            if group == 'details' and not entry['relations'][key].get('challenge'):
+                raise ValueError(f'{label}.{key}: test the part-to-crop-to-caption relationship on a pilot')
+            checks[key] = {'kind': group, **{field: item[field] for field in fields}}
+    return checks
 
 
 def source_report(plan, base, *, partial=False):
@@ -122,6 +159,7 @@ def source_report(plan, base, *, partial=False):
             if not isinstance(ident, str) or not PORTABLE_ID.fullmatch(ident):
                 raise ValueError(f'Original reference {ref} has a nonportable relationship ID: {ident}')
             validate_relation(relation, f'{ref}:{ident}')
+        structural_checks(entry, ref)
     return report
 
 
@@ -165,6 +203,7 @@ def page_rows(plan, report):
         expected = {}
         for ref in slide.get('reference_use', {}).get('pages', []):
             source = report['references'][ref]
+            checks = structural_checks(source, ref)
             for ident, relation in source['relations'].items():
                 key = f'{ref}:{ident}'
                 expected[key] = {
@@ -176,6 +215,8 @@ def page_rows(plan, report):
                     'failure': relation['failure'],
                     'challenge': relation['challenge'],
                 }
+                if ident in checks:
+                    expected[key]['member'] = checks[ident]
         if missing := expected.keys() - locations.keys():
             raise ValueError(f'{label} is missing frozen original relationships: ' + ', '.join(sorted(missing)))
         if extra := locations.keys() - expected.keys():

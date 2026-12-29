@@ -24,6 +24,7 @@ def refresh(root):
     root=Path(root).resolve();m=read(root/'build.json')
     if m.get('schema')!=3:raise ValueError('Use an existing v3 project; do not reset it from a template')
     from plan_project import verify_build
+    from editable_text import blocks as check_editable_text
     verify_build(root)
     profile=read(root/'project/style-profile.json');canvas=profile['canvas']
     if m['canvas']!=canvas:raise ValueError('Canvas changes require an explicitly reviewed project revision')
@@ -33,6 +34,7 @@ def refresh(root):
     rendered=[];files={root/'project/style-profile.json',root/'project/layout-contracts.json'};changes=[]
     for row in m['pages']:
         f=checked(root,row['svg']);s=E.parse(f).getroot();validate_svg(s,canvas);inputs=[f];preview=copy.deepcopy(s)
+        check_editable_text(s, row['page'])
         for image in preview.iter(Q+'image'):
             href=image.get('href') or image.get('{http://www.w3.org/1999/xlink}href','')
             p=(f.parent/href).resolve()

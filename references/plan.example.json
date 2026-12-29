@@ -8,22 +8,20 @@
     "narrative": "User need, then the process that addresses it",
     "duration_seconds": 120,
     "page_count": 2,
-    "assumptions": ["Example content only; replace with the actual task"]
+    "assumptions": ["Fictional library service for demonstrating the outline format. No source files are needed."]
   },
   "policy": {
     "external_facts": false,
     "external_images": false,
     "generated_images": false,
-    "basis": "Example brief: use only the supplied service notes",
+    "basis": "Use only the fictional library scenario described in this example.",
     "overrides": []
   },
   "requirements": [
     {"id": "r1", "text": "Explain the user need and the proposed search process", "origin": "user", "scope": "pages"},
-    {"id": "r2", "text": "Use the supplied notes only", "origin": "user", "scope": "deck"}
+    {"id": "r2", "text": "Keep the example self-contained", "origin": "user", "scope": "deck"}
   ],
-  "sources": [
-    {"id": "notes", "kind": "supplied", "locator": "service-notes.md, sections 1–2", "rights": "User supplied for this task"}
-  ],
+  "sources": [],
   "assets": [],
   "decisions": [],
   "slides": [
@@ -32,9 +30,20 @@
       "title": "One question should lead to a usable source",
       "purpose": "Establish the service goal",
       "message": "Search should connect a user's question with an accessible source",
-      "content": ["Start from the question and the intended use", "Show source availability alongside relevance"],
-      "sources": ["notes"],
-      "visuals": [{"kind": "native", "description": "Question → relevant source → access: an editable three-stage diagram", "sources": ["notes"], "placement": "Right side, aligned with the left explanation"}],
+      "content": ["The question sets the subject terms", "Use the abstract to judge relevance", "A catalogue match may have no full text", "For an unavailable item, show the request route"],
+      "reading": [{
+        "question": "How does a reader get from a question to a source they can use?",
+        "answer": "Choose terms, check relevance and follow an available access route.",
+        "evidence": [{"visual": 1}, {"copy": 4}],
+        "details": [
+          {"answer": "The reader's question supplies the initial search terms.", "evidence": [{"copy": 1}]},
+          {"answer": "The abstract helps the reader decide whether the result answers their question.", "evidence": [{"copy": 2}]},
+          {"answer": "A catalogue match alone does not establish full-text access.", "evidence": [{"copy": 3}]},
+          {"answer": "An item without full text can be requested through the service.", "evidence": [{"copy": 4}]}
+        ]
+      }],
+      "sources": [],
+      "visuals": [{"kind": "native", "description": "A three-stage diagram links a question to a relevant source and then to an access option", "sources": [], "placement": "Right side, aligned with the left explanation"}],
       "layout": "Left explanation and right diagram share a visible top edge; lower conclusion spans both columns",
       "seconds": 50,
       "speaker_focus": "Explain why access is part of discovery",
@@ -45,11 +54,22 @@
       "id": "process",
       "title": "Narrow the question, compare sources, keep a record",
       "purpose": "Explain the proposed process",
-      "message": "A traceable three-step process makes the next action clear",
-      "content": ["Define key terms and filters", "Compare candidate sources", "Save the chosen source and access link"],
-      "sources": ["notes"],
-      "visuals": [{"kind": "native", "description": "Three connected steps with input and output labels from the supplied notes", "sources": ["notes"], "placement": "Across the page, with aligned explanatory text below each step"}],
-      "layout": "Three columns with a shared heading baseline and equal gaps; final recommendation below",
+      "message": "Four steps help a colleague repeat the search",
+      "content": ["Narrow by publication date", "Compare the populations studied", "Save the chosen source and its stable access link", "Log the search filters so a teammate can repeat it"],
+      "reading": [{
+        "question": "How can the team select a source and reproduce the search?",
+        "answer": "Compare eligible sources, then record both the selection and the search.",
+        "evidence": [{"copy": 2}, {"copy": 4}],
+        "details": [
+          {"answer": "Publication date limits the candidate set.", "evidence": [{"copy": 1}]},
+          {"answer": "The populations studied determine which sources are comparable.", "evidence": [{"copy": 2}]},
+          {"answer": "The stable link lets a colleague reopen the selected source.", "evidence": [{"copy": 3}]},
+          {"answer": "The saved filters let a colleague reproduce the search.", "evidence": [{"copy": 4}]}
+        ]
+      }],
+      "sources": [],
+      "visuals": [{"kind": "native", "description": "Four connected steps with an input and output for each", "sources": [], "placement": "Across the page, with aligned explanatory text below each step"}],
+      "layout": "Four columns share a heading baseline and equal gaps. The recommendation follows below.",
       "seconds": 70,
       "speaker_focus": "Identify the output of each step",
       "transition": "Close with the next action",

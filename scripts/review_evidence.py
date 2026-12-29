@@ -7,6 +7,9 @@ from poster_checklist import CHECKLIST_KEY
 from production_policy import independent_reviewer
 from project_state import digest, read, save, sha
 from reference_fidelity import REF_AUTHOR_KEY, REF_CHECK_KEY, unique_object
+from reading_review import (AUTHOR as READING_AUTHOR, CHECKS as READING_CHECKS,
+                            observation_fields as reading_fields, valid_observation as valid_reading)
+from information_layout import check_first_verdict
 from review_archive import DIRECTORY, archive_visual, sha_bytes
 
 
@@ -17,8 +20,13 @@ POSTER_AUTHOR_KEY = 'poster_author'
 POSTER_CHECKS = ('composition', 'detail', 'roles')
 REVIEW_CHECKLISTS = ((CHECKLIST_KEY, 'checklist_sha256', 'poster checklist'),
                     (PHOTO_CHECK_KEY, 'photo_checks_sha256', 'photo edit checklist'),
-                    (REF_CHECK_KEY, 'reference_checks_sha256', 'reference relation checklist'))
-INDEPENDENT_AUTHOR_KEYS = (POSTER_AUTHOR_KEY, PHOTO_AUTHOR_KEY, REF_AUTHOR_KEY)
+                    (REF_CHECK_KEY, 'reference_checks_sha256', 'reference relation checklist'),
+                    (READING_CHECKS, 'reading_checks_sha256', 'audience reading and sequence'))
+INDEPENDENT_AUTHOR_KEYS = (POSTER_AUTHOR_KEY, PHOTO_AUTHOR_KEY, REF_AUTHOR_KEY, READING_AUTHOR)
+
+
+def requires_receipt(proof):
+    return REF_CHECK_KEY in proof or READING_CHECKS in proof
 
 
 def check_page_order(rows, expected, label):
@@ -117,8 +125,18 @@ def valid_observed_lines(note, row):
 def valid_checklist(notes, expected, allowed=DENSITY_STATUSES):
     return (isinstance(notes, dict) and notes.keys() == expected.keys()
             and all(valid_density_note(note, allowed) and valid_observed_lines(note, expected[key])
+                    and valid_reading(note, expected[key])
+                    and (not expected[key].get('member') or note['status'] != 'passed'
+                         or all(isinstance(note.get(field), str) and note[field].strip()
+                                for field in member_fields(expected[key])))
                     for key, note in notes.items())
             and len({note_key(note['observation']) for note in notes.values()}) == len(expected))
+
+
+def member_fields(row):
+    if 'member' not in row:
+        return ()
+    return ('observed_anchor',) if row['member']['kind'] == 'labels' else ('observed_source_part', 'observed_caption')
 
 
 def current_observations(rows, saved):
@@ -158,6 +176,10 @@ def pending_pages(root, stage, rows):
         page: saved[page][REF_CHECK_KEY][sequence]['observation'] for page in current
         if sequence in rows[page].get(REF_CHECK_KEY, {})
     }))
+    reused.update(reused_notes(rows, {
+        page: saved[page][READING_CHECKS]['sequence']['observation'] for page in current
+        if 'sequence' in rows[page].get(READING_CHECKS, {})
+    }))
     return [int(page) for page in rows if page not in current or page in reused]
 
 
@@ -190,7 +212,7 @@ def save_observations(root, stage, rows, observations, *, source=None, reviewer_
     """Validate the entire batch before writing any observations."""
     if not isinstance(observations, dict) or not observations:
         raise ValueError('Provide an object mapping page numbers to visual observations')
-    strict = any(REF_CHECK_KEY in rows.get(page, {}) for page in observations)
+    strict = any(requires_receipt(rows.get(page, {})) for page in observations)
     if strict and (source is None or sha_bytes(source) != reviewer_sha256 or read_reviewer_file(source) != observations):
         raise ValueError('Use the unchanged original independent reviewer file and the SHA256 supplied by its reviewer')
     entries = {}
@@ -206,7 +228,8 @@ def save_observations(root, stage, rows, observations, *, source=None, reviewer_
         if required_authors:
             reviewer = entry.get('reviewer')
             if not all(independent_reviewer(reviewer, author) for author in required_authors):
-                review_type = ('reference fidelity' if REF_AUTHOR_KEY in rows[page] else
+                review_type = ('audience reading' if READING_AUTHOR in rows[page] else
+                               'reference fidelity' if REF_AUTHOR_KEY in rows[page] else
                                'poster' if POSTER_AUTHOR_KEY in rows[page] else 'photo edit')
                 raise ValueError(f'Page {page} needs the independent {review_type} subagent reviewer ID')
             normalized['reviewer'] = reviewer
@@ -238,7 +261,30 @@ def save_observations(root, stage, rows, observations, *, source=None, reviewer_
             if (entry.get('screenshot_sha256') != rows[page]['screenshot_sha256']
                     or entry.get(fingerprint_key) != digest(expected)):
                 raise ValueError(f'Page {page} {label} needs the current screenshot and checklist fingerprints')
+            if category == READING_CHECKS and 'layout' in expected:
+                layout = checklist.get('layout')
+                if not isinstance(layout, dict):
+                    raise ValueError(f'Page {page}: record the whole-page layout verdict')
+                check_first_verdict(root, stage, page, rows[page], expected['layout'], entry.get('reviewer'), layout)
             if not valid_checklist(checklist, expected):
+                if category == READING_CHECKS:
+                    visual = checklist.get('visual')
+                    if 'visual' in expected and (not isinstance(visual, dict)
+                            or not valid_reading(visual, expected['visual'])):
+                        raise ValueError(f'Page {page}: recheck peer edges on the projection, the visible background or '
+                                         'its source requirement, and the two composition regions (see typography-and-image.md)')
+                    if 'layout' in expected and (not checklist['layout'].get('status')
+                            or not valid_reading(checklist['layout'], expected['layout'])):
+                        raise ValueError(f'Page {page}: the blind choice or the two visible composition relationships do not support a pass')
+                    info = checklist.get('information') if isinstance(checklist, dict) else None
+                    if ('information' in expected and (not isinstance(info, dict) or not info.get('status')
+                            or not valid_reading(info, expected['information']))):
+                        raise ValueError(f"Page {page}: a passing density review needs {expected['information']['minimum_facts']} distinct findings anchored in this render")
+                    for key, row in expected.items():
+                        note = checklist.get(key)
+                        if 'jobs' in row and (not isinstance(note, dict) or not note.get('status') or not valid_reading(note, row)):
+                            raise ValueError(f'Page {page}: read each explanatory group on the slide, locate its quote, and compare hierarchy and depth with the reference or brief')
+                    raise ValueError(f'Page {page}: a passing reading needs its answer and visible quote or located image detail; compare the identified peer on the contact sheet')
                 lines = ' and matching observed line counts for passes' if category == CHECKLIST_KEY else ''
                 raise ValueError(f'Page {page} {label} needs a distinct verdict per row{lines}')
             normalized[category] = {key: {field: note[field] for field in ('status', 'observation')}
@@ -246,6 +292,11 @@ def save_observations(root, stage, rows, observations, *, source=None, reviewer_
             for key, row in expected.items():
                 if 'expected_lines' in row:
                     normalized[category][key]['observed_lines'] = checklist[key].get('observed_lines')
+                for field in member_fields(row):
+                    normalized[category][key][field] = checklist[key].get(field)
+                for field in reading_fields(row):
+                    if field in checklist[key]:
+                        normalized[category][key][field] = checklist[key][field]
         entries[page] = normalized
 
     path = root / 'visual-review.json'
@@ -271,15 +322,16 @@ def save_observations(root, stage, rows, observations, *, source=None, reviewer_
     for page, entry in entries.items():
         if 'reviewer' in entry:
             archive_visual(root, stage, page, rows[page], observations[page], entry,
-                           reviewer_file=reviewer_sha256 if REF_CHECK_KEY in rows[page] else None)
+                           reviewer_file=reviewer_sha256 if requires_receipt(rows[page]) else None)
         saved[page] = {'evidence': rows[page], **entry}
     save(path, review)
     from review_findings import add
     for page, entry in entries.items():
-        for category in ('poster', CHECKLIST_KEY, PHOTO_CHECK_KEY, REF_CHECK_KEY):
+        for category in ('poster', CHECKLIST_KEY, PHOTO_CHECK_KEY, REF_CHECK_KEY, READING_CHECKS):
             for aspect, observation in entry.get(category, {}).items():
                 if observation['status'] == 'failed':
-                    subject = {PHOTO_CHECK_KEY: 'Photo edit', REF_CHECK_KEY: 'Reference fidelity'}.get(category, 'Poster')
+                    subject = {PHOTO_CHECK_KEY: 'Photo edit', REF_CHECK_KEY: 'Reference fidelity',
+                               READING_CHECKS: 'Audience reading'}.get(category, 'Poster')
                     add(root, int(page), stage, f'{subject} {aspect} — {observation["observation"]}', 'agent',
                         rows[page]['screenshot_sha256'])
 

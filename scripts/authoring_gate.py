@@ -11,6 +11,7 @@ from content_gate import (accepted_review, reference_ids, require as require_pag
 from grounded_images import review_rows as photo_review_rows
 from plan_project import validate as validate_plan
 from production_policy import poster_review_applies
+from production_review import check_research, load_originals
 from reference_fidelity import enabled as fidelity_enabled, page_rows, pilot_coverage, source_report
 from review_archive import DIRECTORY, require_content, require_expansion, sha_bytes
 from project_state import read
@@ -28,6 +29,9 @@ def reference_scope(plan):
 
 def outline_inputs(plan, base, archive):
     approvals = {}
+    load_originals(plan, base)
+    if plan.get('content_intake', {}).get('original_inventory'):
+        approvals['original_inventory'] = plan['content_intake']['original_inventory']['sha256']
     if reference_scope(plan):
         approvals['reference-study'] = require_reviewed_reference(plan, base, archive)['id']
     intake = plan.get('content_intake', {})
@@ -37,9 +41,10 @@ def outline_inputs(plan, base, archive):
             raise ValueError('The research draft needs independent subagent review before writing the outline')
         accepted_review(intake.get('research_review'), 'research', protocol='independent-v1',
                         author=intake.get('author'), base=base)
+        check_research(plan, base)
         if sha_bytes((base / basis['file']).read_bytes()) != basis.get('sha256'):
             raise ValueError('The research draft changed since the independent review')
-        approvals['research'] = require_content(archive, plan, 'research')['id']
+        approvals['research'] = require_content(archive, plan, 'research', calibrated=True)['id']
     return approvals
 
 
@@ -58,6 +63,8 @@ def pilot_pages(plan):
 
 
 def check(plan, base, archive, phase, pages=()):
+    if phase == 'full' and plan.get('content_intake', {}).get('pilot_parent'):
+        raise ValueError('Use the full authoring plan to produce the complete deck')
     if phase == 'outline':
         if pages:
             raise ValueError('The outline preflight checks the original study and research for the full planned scope')

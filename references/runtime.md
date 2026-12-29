@@ -40,6 +40,8 @@ python scripts/authoring_gate.py run full --plan authoring/plan.json -- python a
 
 有视觉参考时，先检查参考文件。只有简报时，从全稿视觉规范和逐页方案开始。
 
+**多图同页先分清每个图位。** 新做主图、补图、前后对比，建议在 SVG 的每个 `image` 上写稳定的 `id`，并用 `data-ref-asset="曲线图的素材ID"` 对应计划 `visuals[].asset`。例如 `<image id="right-panel" data-ref-asset="series" href="series.png" x="420" y="240" width="780" height="390"/>`。初次构建前仍须核对来源、图题和证据。脚本可据明确标记在构建副本中补充缺少的文件指纹，不改大纲原件，不覆盖已有指纹。并排比较时即使文件清单没变，图位里换错图片也会报出页、位置和素材 ID。旧页未标记时，只有多个图位 ID 和素材 ID 整组一一同名才按名核验。其余仍查整页文件，并在放映图上沿图注逐个指回实图。只对调位置坐标、图题写反或图源本身不对仍靠读图检查。
+
 ```sh
 python scripts/inspect_reference.py reference.pptx --out authoring/private/reference-evidence.json
 # Save and check authoring/style-profile.json before drafting the page plan.
@@ -93,7 +95,7 @@ python scripts/review_archive.py show --archive work/my-deck/review-history --ou
 
 使用原图的新 `reference-detail-v2` 项目、有原参考的海报，以及启用 `brief.reference_fidelity_protocol: "independent-relations-v1"` 的其他参考项目，采用独立原图判定。首先给独立子代理简报、原图 ID 与真实原参考的本地单页图片。参考如果是 PPTX 或 PDF，使用对应原页实际渲染的图片。归档评审前先请其独立收集关键关系、可否决条件和需要试出的难点。等这些原图判据形成后，再交设计或候选画面。
 
-由评审自己保存完整 JSON，原文件在项目中保留。下面是一条记录的示例。图片用计划文件所在文件夹下的相对路径，可用 PNG、JPEG 或 WebP。记录图片文件的小写 SHA-256。原图和候选页裁区均使用从左上角起算的归一化 `[x, y, width, height]`，坐标为 0 至 1。
+由评审自己保存完整 JSON，原文件在项目中保留。每个原页在 `inspection.scope` 写所借范围。重复出现的文字组在 `labels` 中逐枚列出，每枚用单独的关系 ID，填 `style`（可重复）及 `anchor`（实际归属）。四签两种样式应有四条关系。全貌与各局部在 `details` 中逐个记录 `subject / crop / caption`，写明哪件原物、哪个部位、图注指什么。同名 ID 在 `relations` 标出原页位置、失败情形和试排难点。两类在实际借用区域无此关系时都可留空。在生成的 HTML 和 PPTX 评审表分别填每枚签的 `observed_anchor`、每个特写的 `observed_source_part / observed_caption`，评审从实渲反向对图，给出真实对应或退回。下面是一条记录的示例。图片用计划文件所在文件夹下的相对路径，可用 PNG、JPEG 或 WebP。记录图片文件的小写 SHA-256。原图和候选页裁区均使用从左上角起算的归一化 `[x, y, width, height]`，坐标为 0 至 1。
 
 ```json
 {
@@ -103,6 +105,7 @@ python scripts/review_archive.py show --archive work/my-deck/review-history --ou
     "r1": {
       "image": "private/reference-01.png",
       "sha256": "<原参考图片 SHA-256>",
+      "inspection": {"scope":"本例只借岩峰穿字的读图关系。","labels":{},"details":{}},
       "relations": {
         "rock-type-overlap": {
           "region": [0.42, 0.19, 0.26, 0.41],
@@ -119,6 +122,8 @@ python scripts/review_archive.py show --archive work/my-deck/review-history --ou
 将原始 JSON 路径和原文件 SHA-256 分别登记到 `content_intake.reference_study.fidelity_receipt` 和 `fidelity_receipt_sha256`，随参考拆解通过并归档。相应页面在 `design.reference_fidelity` 中将 `r1:rock-type-overlap` 映射到新画面的实际局部坐标。不同参考可使用相同的难点 ID，前提是确实能用同一个代表页证明这种处理。适用于正式逐页验收、无须独立试出的关系用 `"challenge": null`。大纲审核时同时检查 `brief.pilot_pages` 是否覆盖全部需要试出的难点。`authoring_gate.py check pilot` 的通过结果可按页面 ID 核对所覆盖的难点。完成单页试排时保留该页适用的关系和判据，评审后来若修正了原图依据或裁区，重新核对受影响的计划与画面。
 
 逐页设计的独立原报告也用 JSON。保留 `reviewer`、`workflow_sha256`、`draft_sha256`（`content_gate.py fingerprint --plan <计划文件>`）、`items` 与 `issues`。`items` 和 `issues` 原样写入 `plan_review`，每个页面和原图关系需要一个 `reference-relation:<页面 ID>:<原图 ID>:<关系 ID>` 关键检查。由子代理给出原文件路径与 SHA-256，再按[内容审核](content-intake.md)的 `receipt` 和 `receipt_sha256` 字段登记。方案变更后重新获取本轮原报告。
+
+**信息页借用了整页构图时，HTML 和 PPT 两次各先盲配。** 先运行 [blind-layout 与 record-layout](content-intake.md#文字页参考与成稿的整页对照)。让独立读者先读画面，再看题板。`choice` 用板上的完整字符串，含大写 R。即使只有一个选项也要说明入口与读序。原评审负责更正纯格式问题，选择和原观察保持不变，保留两份原件。其余页直接进常规检查。
 
 正式验收 HTML 和实际 PPTX 时，用 `review_gate.py checklist` 生成当轮评审表。它包含冻结的逐条判据和本地整页、裁图对照路径。最终 PPTX 审查可核对原图、HTML 和实际 PPTX 的相应位置。整页检查构图和疏密，再放大当前判据的局部。独立评审用原表填写每个适用判据的实际观察及结论，保留当前截图和清单指纹。评审将原件留在项目目录，并交回实际路径与自己计算的原文件 SHA-256。正式登记使用同一个未改写的文件。
 
@@ -288,6 +293,8 @@ python scripts/review_gate.py finalize --out work/my-deck
 ```
 
 Artifact Tool 模块由当前环境提供，可用时传入它的实际路径。否则，可从 PowerPoint 或其他可用的 PPTX 渲染器导出每页 PNG，再用 `record_external_render.py` 登记。脚本会对实际 PPTX 和各页截图计算哈希，将它们与审查记录对应起来。检查 PPTX 时应使用它的实际截图，并在交付前确认所用渲染器可用。
+
+交付链接指向本次 `finalize` 核验的 PPTX，并配同一版本的放映预览。交付前对照 `delivery-report.json` 的 `pptx_sha256`。同名文件另存或被替换后，先核对文件指纹，将新稿与当前渲染和复核结论重新绑定。保留已交付版本的记录，真实视觉变化按现有复审范围处理。
 
 可用环境变量 `PPT_FONT_DIRS` 指定额外的字体目录，多个目录使用当前系统的路径分隔符。检查会记录稳定的系统或用户字体目录，供后续复现。
 

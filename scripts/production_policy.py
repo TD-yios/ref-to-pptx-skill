@@ -1,4 +1,37 @@
 """Validate declared production depth and independent per-page review scope."""
+import re
+import unicodedata
+
+
+_LIST_LABEL = re.compile(
+    r'^\s*(?:'
+    r'(?:要点|信息点|事实|论点|facts?|points?)\s*[\d一二三四五六七八九十]{1,3}\s*[：:]'
+    r'|[\d一二三四五六七八九十]{1,3}(?:、(?!\s*[\d一二三四五六七八九十])|[.．]\s+)'
+    r'|[•●▪]\s*|[*+-](?!\s*[\d.])\s+'
+    r')\s*(?=\S)',re.I)
+
+
+def without_list_label(value):
+    """Ignore a list marker when counting. Keep condition IDs, data and actual output intact."""
+    return _LIST_LABEL.sub('', value, count=1)
+
+
+def review_key(value):
+    """Normalize review metadata only. Preserve visible copy, spelling and typography."""
+    if not isinstance(value, str):
+        return ''
+    visible = ''.join(c for c in unicodedata.normalize('NFKC', value)
+                      if unicodedata.category(c) != 'Cf')
+    return ' '.join(visible.split()).casefold().rstrip(' .。;；:：!！?？')
+
+
+def recorded(value):
+    """An explicitly unfinished field cannot provide the evidence for a pass."""
+    key = review_key(value).strip(' [](){}<>《》「」【】“”"\'')
+    return (any(c.isalnum() for c in key) and
+            key not in {'todo', 'tbd', 'pending', '待补', '待定', '待填', '待核对', '待完善', '待核实'})
+
+
 FIELDS=('detail_focus','composition_check','image_integration','reuse_and_variation')
 DENSITY_PROTOCOL = 'page-density-v1'
 DENSITY_MODES = {'information': '信息页', 'poster': '海报页', 'quiet': '有意留白'}
@@ -18,9 +51,7 @@ def poster_review_applies(plan, slide):
 
 
 def independent_reviewer(reviewer, author):
-    return (isinstance(reviewer, str) and bool(reviewer.strip())
-            and isinstance(author, str) and bool(author.strip())
-            and ' '.join(reviewer.split()).casefold() != ' '.join(author.split()).casefold())
+    return recorded(reviewer) and recorded(author) and review_key(reviewer) != review_key(author)
 
 
 def density_required(plan):
@@ -93,8 +124,11 @@ def validate_production(plan):
     for slide in plan['slides']:
         details=slide.get('design',{}).get('finish_plan',{})
         for field in FIELDS:
-            if not isinstance(details.get(field),str) or not details[field].strip():
+            if not recorded(details.get(field)):
                 raise ValueError(f"{slide['id']} needs design.finish_plan.{field}")
+        if len({review_key(details[field]) for field in FIELDS}) == 1:
+            raise ValueError(f"{slide['id']}: the same text cannot stand in for every finish decision. "
+                             "Locate a detail, its failure test, the material relationship and what should repeat.")
     return production
 
 def check_review_scope(plan,pages):

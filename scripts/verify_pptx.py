@@ -5,6 +5,9 @@ from collections import Counter
 from pathlib import Path
 import xml.etree.ElementTree as E
 from type_peers import published_peer_pages, verify_pptx_peers, verify_svg_peers
+from production_review import load_originals, plan_coverage
+from editable_text import blocks as text_blocks, verify_slide as verify_text_frames
+from protected_copy import contains as contains_passage
 P='http://schemas.openxmlformats.org/presentationml/2006/main'
 A='http://schemas.openxmlformats.org/drawingml/2006/main'
 R='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -12,6 +15,61 @@ R='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 def ordered_slides(z):
     rel={e.get('Id'):posixpath.normpath(posixpath.join('ppt',e.get('Target'))).lstrip('/') for e in E.fromstring(z.read('ppt/_rels/presentation.xml.rels'))}
     return [rel[e.get('{'+R+'}id')] for e in E.fromstring(z.read('ppt/presentation.xml')).findall(f'.//{{{P}}}sldId')]
+
+
+def passage_text(elements):
+    """Join native runs without adding spaces between formatting changes."""
+    return '\n'.join(''.join('\n' if node.tag==f'{{{A}}}br' else node.text or ''
+                       for node in para.iter() if node.tag in (f'{{{A}}}t',f'{{{A}}}br'))
+                     for element in elements for para in element.iter(f'{{{A}}}p'))
+
+
+def speaker_text(package, slide, preserve_breaks=False):
+    directory, name = posixpath.split(slide)
+    part = posixpath.join(directory, '_rels', name + '.rels')
+    if part not in package.namelist():
+        return ''
+    for link in E.fromstring(package.read(part)):
+        if link.get('Type', '').endswith('/notesSlide') and link.get('TargetMode') != 'External':
+            target = posixpath.normpath(posixpath.join(directory, link.get('Target'))).lstrip('/')
+            notes = E.fromstring(package.read(target))
+            bodies = [shape for shape in notes.iter(f'{{{P}}}sp')
+                      if shape.find(f'{{{P}}}nvSpPr/{{{P}}}nvPr/{{{P}}}ph[@type="body"]') is not None]
+            if preserve_breaks:
+                return passage_text(bodies)
+            return '\n'.join(''.join(node.text or '' for node in para.iter(f'{{{A}}}t'))
+                             for shape in bodies for para in shape.iter(f'{{{A}}}p'))
+    return ''
+
+
+def verify_required_delivery(plan, page_ids, report, pptx, originals=None):
+    pages = dict(zip(page_ids, report['pages'], strict=True))
+    checked = []
+    with zipfile.ZipFile(pptx) as package:
+        for req in plan.get('requirements', []):
+            if 'source' not in req:
+                continue
+            route = req['delivery']
+            page = pages[route['page']]
+            channel = route['where']
+            protected = 'verbatim' in (originals or {}).get(req['id'],{})
+            if 'quote' in route:
+                value = page['text']
+                if channel == 'notes':
+                    value = speaker_text(package, page['part'], preserve_breaks=protected)
+                    value = re.split(r'^\s*(?:材料定位[（(]备查[)）]|备查|资料来源|参考资料|Sources|References)\s*(?:[:：]|$)',
+                                     value, maxsplit=1, flags=re.I | re.M)[0]
+                if protected:
+                    if channel == 'screen':
+                        value = passage_text([E.fromstring(package.read(page['part']))])
+                    if not contains_passage(value, originals[req['id']]['verbatim']):
+                        raise ValueError(f"{req['id']}: complete protected wording missing from {channel} on page {page['page']}")
+                elif ''.join(route['quote'].split()) not in ''.join(value.split()):
+                    raise ValueError(f"{req['id']}: required content missing from {channel} on exported slide {page['page']}")
+            checked.append({'id': req['id'], 'page': page['page'], 'where': channel,
+                            'check': ('matched protected passage' if protected else
+                                      'render review required' if 'visual' in route else 'matched text')})
+    return checked
 
 def slide_fingerprints(z,slides):
     cache={}
@@ -84,6 +142,7 @@ def verify_authored_content(root, build, report, *, pptx=None):
     native_ids = {}
     peer_pages = published_peer_pages(root)
     exported_peers = {}
+    frame_pages = {}
     for item in report.get('native_data', []):
         native_ids.setdefault(item['page'], set()).add(item['id'])
     for source, page in zip(build['pages'], report['pages'], strict=True):
@@ -98,12 +157,22 @@ def verify_authored_content(root, build, report, *, pptx=None):
                 for child in list(parent):
                     if child.get('id') in excluded:
                         parent.remove(child)
+        frames = text_blocks(authored, source['page'])
+        if frames:
+            frame_pages[page['part']] = source['page'], frames
         expected = Counter(
             normalize(''.join(node.itertext()))
             for node in authored.iter(svg_text)
         )
         actual = normalize(page['text'])
-        for value, count in expected.items():
+        # A short caption may occur inside a longer heading or even another
+        # number. Every authored occurrence needs its own characters in PPTX.
+        # Counting non-overlapping occurrences *per source text node* tolerates
+        # split runs, reordering and different shape boundaries after export.
+        for value in expected:
+            if not value:
+                continue
+            count = sum(text.count(value) * times for text, times in expected.items())
             if value and actual.count(value) < count:
                 raise ValueError(f"Exported text missing on page {source['page']}: {value[:70]} "
                                  f"(expected {count} occurrence(s))")
@@ -113,6 +182,21 @@ def verify_authored_content(root, build, report, *, pptx=None):
     )
     if report['notes'] < expected_notes:
         raise ValueError('Speaker notes count decreased during export')
+    if expected := build.get('original_inventory_sha256'):
+        plan = json.loads((root / 'project/plan.json').read_text(encoding='utf-8-sig'))
+        if plan['content_intake']['original_inventory']['sha256'] != expected or pptx is None:
+            raise ValueError('The current exported file and frozen original inventory are required')
+        originals = load_originals(plan, (root / build['photo_plan_base']).resolve())
+        plan_coverage(plan, originals)
+        report['source_coverage'] = verify_required_delivery(plan, [page['id'] for page in build['pages']], report, pptx, originals)
+    if frame_pages:
+        if pptx is None:
+            raise ValueError('Native text-frame verification needs the actual exported PPTX')
+        with zipfile.ZipFile(pptx) as archive:
+            report['editable_text'] = [
+                verify_text_frames(E.fromstring(archive.read(part)), frames, number)
+                for part, (number, frames) in frame_pages.items()
+            ]
     if exported_peers and pptx is not None:
         with zipfile.ZipFile(pptx) as archive:
             for part, (number, groups) in exported_peers.items():

@@ -22,6 +22,8 @@ PYTHON_PACKAGES = {
     "pathops": "skia-pathops>=0.9.2",
     "uharfbuzz": "uharfbuzz>=0.50.0",
     "PIL.Image": "Pillow",
+    "lxml.etree": "lxml",
+    "fontTools.ttLib": "fonttools",
     "pymupdf": "PyMuPDF>=1.24.4,<2",
 }
 PLAYWRIGHT = "playwright@1.62.1"

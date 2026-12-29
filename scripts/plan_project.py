@@ -193,6 +193,13 @@ def validate(plan, *, photo_policy=False, source_base=None):
         nonempty(req.get('text'), 'requirement.text')
         if req.get('origin') not in ('user', 'proposed') or req.get('scope') not in ('deck', 'pages'):
             raise ValueError('Requirement needs origin user/proposed and scope deck/pages')
+        if 'source' in req:
+            source_id = req['source']
+            if (not isinstance(source_id, str)
+                    or sources.get(source_id, {}).get('kind') != 'supplied'
+                    or req['origin'] != 'user' or req['scope'] != 'pages'):
+                raise ValueError(f"{req['id']} needs a supplied source for a user-required page topic")
+            nonempty(req.get('locator'), req['id'] + ' source locator')
     seen_overrides = set()
     for override in policy.get('overrides', []):
         slide = override.get('slide')
@@ -321,6 +328,8 @@ def documents(plan, profile=None):
     for req in plan.get('requirements', []):
         locations = '全稿' if req['scope'] == 'deck' else ', '.join(str(i) for i, s in enumerate(plan['slides'], 1) if req['id'] in s['requirements'])
         lines.append(f'- {req["id"]} [{req["origin"]}] {req["text"]} → {locations}')
+        if 'source' in req:
+            lines.append(f"  - 供稿 {req['source']}。原文位置 {req['locator']}。")
     selection = plan.get('reference_selection')
     if selection:
         lines += ['', '## 模板选择', '', selection['basis']]
@@ -372,6 +381,15 @@ def documents(plan, profile=None):
     for i, s in enumerate(plan['slides'], 1):
         style = page_style(s, families)
         lines += ['', f'## 第 {i} 页｜{s["title"]}', '', f'页面 ID：{s["id"]}；讲述时间：{s["seconds"]:g} 秒', '', f'目的：{s["purpose"]}', '', f'核心信息：{s["message"]}', '', '### 页面文字与内容', ''] + ['- ' + text for text in s['content']]
+        if s.get('reading'):
+            lines += ['', '### 观众在这页能读懂什么', '']
+            for point in s['reading']:
+                lines.append(f"- {point['question']}")
+                if 'details' in point:
+                    lines.append(f"  {point['answer']}")
+                for item in point.get('details', [point]):
+                    anchors = '、'.join(('文案' + str(r['copy'])) if 'copy' in r else ('图' + str(r['visual'])) for r in item['evidence'])
+                    lines.append(f"  - {item['answer']}（{anchors}）")
         if style is not None:
             roles = '、'.join(style['roles'])
             text = f"**页型** {style['family']}"
@@ -596,6 +614,9 @@ def verify_build(root, final=False):
         actual = set()
         svg = (root / page['svg']).resolve()
         current_svg = ET.parse(svg).getroot()
+        from raster_roles import check_roles
+        check_roles(spec,current_svg,assets,svg.parent,prefix=f"p{page['page']}-",
+                    frozen=build.get('raster_roles',{}).get(spec['id']))
         check_trial_fonts(current_svg, svg.parent, trials, spec['id'], spec.get('font_review', {}),
                           slide_plan=spec, prefix=f"p{page['page']}-")
         for element in current_svg.iter('{http://www.w3.org/2000/svg}image'):

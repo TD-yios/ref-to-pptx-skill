@@ -4,6 +4,8 @@ Use this when a launch reference depends on product photography, a physical demo
 
 ## Make the outline decide the shot
 
+Try the proposed headline on a different product. If it still fits, look again for one action, part or revealing moment that singles out this product. A clean view can carry the reveal alone. Retain any required wording.
+
 For each image-led page, finish the sentence “The audience can see ___ because ___.” In the existing page outline, name the specific reference frame, the visible cue, the source image or permitted derivative, the framing and the space needed for the actual copy. Specify the product details that must match across shots. Pick a crop, new viewpoint or new image only when it lets the audience see something the available picture cannot show. Follow the existing material permissions.
 
 For example, a lamp with a swivelling head might need two neighboring pages:
@@ -18,6 +20,8 @@ The two pages may share a typeface and palette. The first needs a view of the me
 Review the proposed sequence as thumbnails. Mentally hide the headings or swap two images. If both pictures still appear equally suitable for two different claims, identify the missing visual cue and revise that page's shot or words before commissioning more images. For intentional comparisons, preserve the common viewpoint and check that the difference being compared is visible. With a single supplied photograph, a meaningful detail crop, an editable annotation or a revised explanation may suffice.
 
 ## Direct the feature recap when the reference uses one
+
+Check the dense closing frames as carefully as the large hero shots. If the reference gathers useful features into a mosaic, try the actual detail crops in the grid before deciding how many cells to use. Leave room for the largest feature and give the smaller ones a change of pace. A missing comparison can justify a new arrangement. A request for a similar mood alone does not prescribe a grid.
 
 Assign each feature a visual form that communicates it at thumbnail size. An angle may read as a large number and an arc, a finish as a surface sample, a mechanism as a detail crop, or a use case as a wider scene. If the reference's densest page has one dominant product image, reserve that space first. Fit the supporting items around it according to their content, using the reference's spacing and corner treatment. The number of tiles follows the supported features. At overview size check the first focal point, then at full size check whether each subsidiary feature can be distinguished. Merge features that make the same point.
 

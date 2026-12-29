@@ -2,6 +2,10 @@
 
 ## One source of truth
 
+若用户认可现稿，只担心太像参考，先区分展览外围的说明与作品内部的小字、画布外的留边与作品本身的负空间。删外框或去说明时保留原作内部内容。对可修改的层，先留一份原件，保持喜欢的字图关系，只换一处看得出的轮廓、重心或视线路径。小图比变化，全图比气质，回到实际大小查字距、分段和出血边。若变化不明显或损失了原来的味道，回退到同一份原件再试另一处。沿用[首稿取舍](first-draft.md)里的比较方法。
+
+接到“小字少、太空、没有层次”的反馈，先把受影响的页面和各自的原参考登记为[正文小字返修](content-intake.md#小字怎样支撑正文)。普通局部改字和字体校样可以保持原来的范围。报告按实际复核的范围写结论，沿用旧内容的页列为沿用。
+
 For an authored project, `project/svg_output`, `project/images`, `project/notes`, `style-profile.json` and `layout-contracts.json` are the source. HTML is a preview and PPTX is an exported result. For a presentation edited manually after export, the latest PPTX becomes the source and must enter official native editing. The wrapper detects an altered last-exported PPTX and refuses to overwrite it from stale SVGs.
 
 Keep patches, visual comparisons and separately saved revisions in the project's [working subfolder](runtime.md#默认工作目录) by default. Use the existing build directory for refresh, validation and review records tied to that build.
@@ -118,6 +122,20 @@ New failures should produce a focused regression case, not an ever-growing unive
 
 For native image silhouettes, a project may need an explicit source crop whose picture frame matches the visible silhouette bounds. Follow the installed PPT Master version's crop-wrapper contract rather than inventing unsupported SVG attributes. Nested crop SVGs remain part of the same slide; browser checks must select the outer slide SVG, not mistake every nested SVG for another canvas. Keep a rendered example that exercises the exact failed case.
 
+将来会一起移动的题头与短解、标注与指向线可以同组。相互独立的段落别为了便于排版锁进一个无法单选的大组。复杂模板在工作副本里实际换一句话、平移一组、保存再打开，确认该跟的对象一起走，邻近组不动，换行和裁切仍正确。XML 里有内层分组也可能在目标软件里只能选到整页大组。
+
+仅当**新制静态页**的外组只用于排版、需要在目标软件中直接选取子组时，在根 SVG 的直接子组上使用 `<g id="caption-layout" data-ref-edit-children="true">`。内部至少两个对象，按真实编辑单元再各自分组。使用唯一 ID。导出只对明确选定的外层移除一层，保留子对象顺序。常规项目无需该标记。导出时若发现外组有缩放、位移、旋转、效果、附加信息、被连接或存在动画等，转换会中止。去掉标记保留原组，或回到源稿重新安排。不要拿它处理用户原文件、把全页拆散或替代视觉复核。
+
+For native image silhouettes, a project may need an explicit source crop whose picture frame matches the visible silhouette bounds. Follow the installed PPT Master version's crop-wrapper contract rather than inventing unsupported SVG attributes. Nested crop SVGs remain part of the same slide; browser checks must select the outer slide SVG, not mistake every nested SVG for another canvas. Keep a rendered example that exercises the exact failed case.
+
+
+**替换不同长度的真文案。** 在最容易失效的标题、同级题签或窄注释里换一次稍长的真实短语。只在副本试。存盘重开后看末字的最后一笔、背景承托范围、相邻组和间距。文字框没有自动换行也可能被切掉，略超文字框而仍在安全区域也可能完全可用。先去掉可调的空隙或挪动关联对象，保住同级样式与可读性。原话受保护时不可悄悄改写。若只能装下特定长度，告诉用户可直接套用的范围。
+
+要定位微小变化，用同一软件、同一页、相同尺寸的换填前后放映画面。以像素指定允许改动的实际底条、图窗或栏位，分开标出相邻区域以保留中间空隙。下面的数字只示范写法。
+
+    python scripts/projection_diff.py --pair before.png after.png --edit-box-px 120 60 320 80 --edit-box-px 458 60 320 80
+
+每组数字依次为左、上、宽、高。`replacement` 中的 `outside_pixels` 只数任一颜色通道差超过 32 的区外像素。`outside_bbox_ltrb_px` 给出左、上、右、下范围，右和下不含边界。`reaches_slide_edges` 提醒变化碰到整页边缘。换渲染器、压缩、全局重排也能触发提示，低反差、遮挡和区域内损失都可能漏掉。回看局部与整页再决定，不自动退稿。
 
 ## Preserve the full delivery scope
 

@@ -3,6 +3,7 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const {pathToFileURL}=require('node:url');
 const audit=require('./layout_audit.cjs');
 const fontEnvironment=require('./font_environment.cjs');
+const usedFonts=require('./used_fonts.cjs');
 const {launchBrowser}=require('./browser_runtime.cjs');
 const hash=value=>crypto.createHash('sha256').update(value).digest('hex');
 function arg(name,def){const i=process.argv.indexOf(name);return i<0?def:process.argv[i+1];}
@@ -22,10 +23,10 @@ function arg(name,def){const i=process.argv.indexOf(name);return i<0?def:process
   contextOptions,onAttempt:candidate=>console.log('Trying '+candidate+' (30 second launch timeout)...')
  });
  console.log('Opening local HTML in '+channel+'...');
- const report={build_digest:manifest.build_digest,pages:[],javascript_errors:[],fonts:[],status:'failed'};
+ const report={build_digest:manifest.build_digest,pages:[],javascript_errors:[],fonts:[],font_checks:[],status:'failed'};
  try{
   report.browser={channel,version:browser.version()};
-  report.environment=hash(JSON.stringify({browser:report.browser,node:process.version,platform:process.platform,fonts:fontEnvironment(),checker:hash(fs.readFileSync(__filename)),audit:hash(fs.readFileSync(require.resolve('./layout_audit.cjs'))),fontChecker:hash(fs.readFileSync(require.resolve('./font_environment.cjs'))),browserRuntime:hash(fs.readFileSync(require.resolve('./browser_runtime.cjs')))}));
+  report.environment=hash(JSON.stringify({browser:report.browser,node:process.version,platform:process.platform,fonts:fontEnvironment(),checker:hash(fs.readFileSync(__filename)),audit:hash(fs.readFileSync(require.resolve('./layout_audit.cjs'))),fontChecker:hash(fs.readFileSync(require.resolve('./font_environment.cjs'))),usedFonts:hash(fs.readFileSync(require.resolve('./used_fonts.cjs'))),browserRuntime:hash(fs.readFileSync(require.resolve('./browser_runtime.cjs')))}));
   page.on('pageerror',e=>report.javascript_errors.push(String(e)));
   await page.goto(pathToFileURL(path.join(root,'preview.html')).href,{waitUntil:'load'});
   await page.evaluate(()=>document.fonts.ready);
@@ -53,23 +54,34 @@ function arg(name,def){const i=process.argv.indexOf(name);return i<0?def:process
    const entry={page:i,...result,layout:geometry,visual_digest:manifest.pages[i-1].visual_digest};
    report.pages.push(entry);
    const doc=await cdp.send('DOM.getDocument',{depth:1});
-   const {nodeIds}=await cdp.send('DOM.querySelectorAll',{nodeId:doc.root.nodeId,selector:'#page-'+i+' text'});
-   const sampled=new Set();
-   for(const n of nodeIds){
-    const {attributes}=await cdp.send('DOM.getAttributes',{nodeId:n});
-    const props=new Map();
-    for(let i=0;i<attributes.length;i+=2)props.set(attributes[i],attributes[i+1]);
-    let family=props.get('font-family');
-    if(!family && profile.visual_system){
-     const {computedStyle}=await cdp.send('CSS.getComputedStyleForNode',{nodeId:n});
-     family=computedStyle.find(style=>style.name==='font-family')?.value||'';
-    }
-    family ||= profile.typography?.body?.family || '';
-    const weight=props.get('font-weight')||'400';
-    const expected=family.split(',')[0].replace(/["']/g,'').trim();
-    const key=props.has('data-east-asian-font')?String(n):expected+'|'+weight;
-    if(expected&&!sampled.has(key)){const fonts=(await cdp.send('CSS.getPlatformFontsForNode',{nodeId:n})).fonts;report.fonts.push({page:i,expected,weight,fonts});sampled.add(key);}
+   // One Latin sample says nothing about the next Chinese label or a scientific symbol.
+   const selector='#page-'+i+' svg text, #page-'+i+' svg tspan';
+   const {nodeIds}=await cdp.send('DOM.querySelectorAll',{nodeId:doc.root.nodeId,selector});
+   const runs=await page.locator(selector).evaluateAll(nodes=>{
+    const data=nodes.map((el,index)=>{
+    const style=getComputedStyle(el);
+    if(!el.getClientRects().length||style.visibility==='hidden'||Number(style.opacity)===0||
+       !Array.from(el.childNodes).some(node=>node.nodeType===3&&node.textContent.trim()))return null;
+    const expected=style.fontFamily.split(',')[0].replace(/["']/g,'').trim();
+    const parent=el.closest('text')?.id;
+    const node=el.id||(parent?parent+'/':'')+el.localName+'-'+(index+1);
+    return {node,expected,weight:style.fontWeight,child:el.localName==='tspan',run:index,nested:[]};
+    });
+    const active=new Map(nodes.map((node,index)=>[node,data[index]]));
+    data.forEach((run,index)=>{
+     if(!run||!run.child)return;
+     const parent=active.get(nodes[index].parentElement);
+     if(parent)parent.nested.push(index);
+    });
+    return data;
+   });
+   if(runs.length!==nodeIds.length)throw new Error('SVG text roster changed during font inspection: '+i);
+   for(let k=0;k<nodeIds.length;k++){
+    if(!runs[k])continue;
+    const {fonts}=await cdp.send('CSS.getPlatformFontsForNode',{nodeId:nodeIds[k]});
+    report.fonts.push({page:i,...runs[k],fonts});
    }
+   report.font_checks.push(...usedFonts.inspect(report.fonts.filter(f=>f.page===i)));
    const png=path.join(root,'screenshots',String(i).padStart(2,'0')+'.png');
    entry.measurement_digest=hash(JSON.stringify({bounds:geometry.bounds,fonts:report.fonts.filter(f=>f.page===i)}));
    const prior=previous.pages?.find(p=>p.page===i);
@@ -78,15 +90,12 @@ function arg(name,def){const i=process.argv.indexOf(name);return i<0?def:process
    entry.screenshot_sha256=hash(fs.readFileSync(png));
   }
   const ids=await page.locator('svg [id]').evaluateAll(els=>els.map(e=>e.id));report.duplicate_ids=ids.filter((v,i)=>ids.indexOf(v)!==i);
-  const normal=s=>s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
-  report.font_substitution=report.fonts.some(r=>{
-   const expected=normal(r.expected);
-   return !expected||!r.fonts.some(f=>normal(f.familyName).includes(expected)||normal(f.postScriptName).includes(expected));
-  });
+  report.font_substitution=report.font_checks.some(r=>r.state==='substituted');
   const allow=process.argv.includes('--allow-font-substitution');
   report.status=report.javascript_errors.length===0&&report.duplicate_ids.length===0&&report.pages.every(p=>p.canvas===expectedCanvas&&p.overflow.length===0&&p.layout.errors.length===0)&&(!report.font_substitution||allow)?'passed':'failed';
-  report.exact_font_environment=!report.font_substitution;
+  report.exact_font_environment=report.font_checks.length===0;
+  if(report.font_checks.length)console.warn('Inspect fonts by page and object in preview-report.json (font_checks). '+JSON.stringify(report.font_checks.slice(0,6)));
  }finally{await browser.close();fs.writeFileSync(path.join(root,'preview-report.json'),JSON.stringify(report,null,2));}
- console.log(JSON.stringify({status:report.status,pages:report.pages.length,reused_screenshots:report.pages.filter(p=>p.screenshot_reused).length,font_substitution:report.font_substitution,layout_errors:report.pages.filter(p=>p.layout.errors.length).map(p=>({page:p.page,errors:p.layout.errors})),javascript_errors:report.javascript_errors}));
+ console.log(JSON.stringify({status:report.status,pages:report.pages.length,reused_screenshots:report.pages.filter(p=>p.screenshot_reused).length,font_substitution:report.font_substitution,font_runs:report.fonts.length,font_alerts:report.font_checks.length,exact_font_environment:report.exact_font_environment,layout_errors:report.pages.filter(p=>p.layout.errors.length).map(p=>({page:p.page,errors:p.layout.errors})),javascript_errors:report.javascript_errors}));
  if(report.status!=='passed')process.exitCode=1;
 })().catch(e=>{console.error(String(e));process.exitCode=1;});

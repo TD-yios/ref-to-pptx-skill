@@ -18,6 +18,7 @@ from grounded_images import review_rows as photo_review_rows
 from plan_project import documents, index, validate as validate_plan
 from font_trials import TRIAL, check_svg as check_trial_fonts, validate_trials
 from type_peers import verify_svg_peers
+from editable_text import blocks as check_editable_text
 from project_state import Q, checked, read, refresh, validate_svg, verify_manifest
 from review_archive import DIRECTORY as REVIEW_HISTORY
 
@@ -29,7 +30,7 @@ STYLE_ATTRS = {
     'fill', 'stroke', 'stroke-width', 'd', 'x1', 'y1', 'x2', 'y2', 'data-pptx-frame',
     'font-family', 'letter-spacing', 'opacity', 'viewBox', 'preserveAspectRatio',
     'offset', 'stop-color', 'stop-opacity', 'clip-path', 'mask', 'filter', TRIAL,
-    'aria-label', 'data-east-asian-font',
+    'aria-label', 'data-east-asian-font', 'data-ref-flow',
 }
 PAGE_DESIGN_FIELDS = {'layout', 'design', 'reference_use', 'visuals', 'visual_rationale', 'font_review', 'type_peers'}
 
@@ -375,6 +376,7 @@ def prepare(root, patch_path, *, expected_patch_sha256=None):
     previews, actual_images = {}, {}
     for page, svg in trees.items():
         validate_svg(svg, manifest['canvas'])
+        check_editable_text(svg, page)
         if page in crops:
             check_crops(svg, crops[page])
         previews[page], actual_images[page] = page_preview(root, paths[page], svg, files)
@@ -388,6 +390,7 @@ def prepare(root, patch_path, *, expected_patch_sha256=None):
             planned = candidate['slides'][page - 1]
             check_trial_fonts(svg, paths[page].parent, trials, planned['id'], planned.get('font_review', {}),
                               staged=files, slide_plan=planned, prefix=f'p{page}-')
+            check_editable_text(svg, page, planned.get('content', ()))
             verify_svg_peers(svg, planned.get('type_peers'), page)
     result = {'pages': sorted(trees), 'files': [path.relative_to(root).as_posix() for path in files],
               'base_digest': manifest['build_digest'], 'reason': request.get('reason', '')}

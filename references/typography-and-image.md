@@ -169,7 +169,7 @@ Identify special faces that the recipient may lack and keep their text editable.
 | 颜色与底图 | 按位置试墨色、强调色、反白和局部对比。小字可呼应主图取色或拉开阅读层次。重要日期、数据和解释在预定观看距离应能读清。 |
 | 与图形的关系 | 图签贴住或指向对象，边注借色界落位，日期可用独立行块。细线、括号、底色、图窗和索引可以增添层次，每项都对应实际文字或信息。 |
 
-**优先试可编辑的竖短签和行内强调。** 用显式分行排出逐字直立的短签，整组旋转用于本来就侧着读的字。PPT Master 6.9.0 的文本转换不支持 `writing-mode`。同一行放大的数字或变重的字可用 SVG 内联文字样式。两种处理都需核对导出的字序、标点、间距和基线。
+**优先试可编辑的竖短签和行内强调。** 用显式分行排出逐字直立的短签，整组旋转用于本来就侧着读的字。锁定版 PPT Master 的文本转换不支持 `writing-mode`。同一行放大的数字或变重的字可用 SVG 内联文字样式。两种处理都需核对导出的字序、标点、间距和基线。
 
 **短字组需要独立造型时，按局部制作。** 当字体试排保不住重要的逐字变宽、倾斜、跨行回锋、咬合或特殊笔画时，在允许作图且该字组可图像化的前提下，把新文案中需要造型的部分单独生成或绘制为[透明 PNG 字层](#select-usable-licensed-fonts)。试样保留参考中承重的字面大小、粗细、角度和笔画关系，逐字核对，并与图像和周边活字一起验收。段落、数字和必要说明继续可编辑。
 
@@ -207,6 +207,40 @@ Within the user's creative-image permission, independently generated textures, l
 
 ## Inspect the result
 
+### 信息页试排与放映校样
+
+**先定版面的主次。** 把原参考和彩色样页缩到同宽。说清哪块面积和明暗让观众先看主证据，随后是哪两处图文把视线带到解释。再看实物大小，读出图注具体指向的细节。如果原图靠左右两件实物的姿态和中间引文组成对照，样页即使保留三列，物体缩成缩略图、引文挪成页脚，也应退回。科研页同理，左右实验要对比的曲线可以共用尺度和图例；图注紧跟对应证据。保留能起作用的比例、穿插、裁切或留白，取舍由题材和原页决定。
+
+**按阅读职能分组选字和对齐。** 用实际最长标题、最小图签和含生僻字的引文试字，记录哪处笔形、字面或字号使一句话更好读。下载候选来自作者或官方发行渠道，取得原文件后再做字样。已有可核验的同源文件可复用。固定字体走 `specified`，缺失时保留原设置并说明影响。只有允许自由选字的角色才可用 `limited` 记录获取限制及替代效果。电脑已安装、网页上查到名称、拿到可试排的字库，三者在记录里分别说明。检查浏览器和目标放映软件是否真正用了入选字形，特别是罕见字、标点和数字。
+
+横排的一组图签比较基线，纵排的一组小标题比较起笔边，右对齐的数据比较末端。把明显共有的关系写入该页已有的 `contract.rules`，如 `{"kind":"align","edge":"baseline","items":["label-a","label-b","label-c"]}`。浏览器会测实际元素。确实贴着不同高度图像的签，可随图落位，在原图与现稿都能指出各自所指的部位。全套共用母版时仍逐页检查内容区。
+
+**在空处看背景。** 在标题字、前景照片和图表以外找两处，看放映时是否还能读出分色、光色过渡、纸纹或底图。若参考靠深色材质衬托器物，而试排只有近白渐变，回去调整明暗面积、材质尺度和图片大小。科研页可把分色放在图版外围或说明区，坐标纸和数据区按可读性留白。原件明确要求平底时，逐页或沿用同一母版出处写 `flat_background_basis`，含 `kind`（`user / template / reference`）、`locator`（原话、页码或母版名）和 `requirement`。
+
+**放映验收。** 当前信息页在 HTML 和导出后的 `reading_checks.visual` 各有一项。独立评审在当前全彩截图上分别检查四件事。
+
+- `alignment` 填 `mode: aligned`、最容易露出偏差的一组文字 `ids`、`edge`、截图归一化 `region` 以及按 ID 顺序量到的 `positions`。横排基线量纵坐标，左右边和水平中心量横坐标。端点墨迹或光学边应在同一视觉线上。故意错落时填 `intentional-offset / ids / basis / attachments`（两处挂靠位置）；整页确无同级文字时填 `no-peers / basis`。三种均写 `region / observation`。
+- `lettering` 圈出 `region`，写读到的 `sample`、对应文字 `id` 和 `observation`。选最影响阅读或气质的一处，对着字样指出哪些笔画、字面或间距在实际字号下有效，以及有没有发生回退。遇到纯图片或原生图表嵌字，可用区域和观察定位。
+- `background` 填 `mode`（`colour-fields / gradient / texture / underlay`），给两处背景采样点 `points` 和缩小观看的 `observation`。两点用 0～1 的横纵坐标。作为底图的 SVG 图片标 `data-pptx-role="background"`，正文、实物照片和图表不作底色采样。指定纯色时用 `flat / confirmed_basis / observation`，核实约定的出处。采样只验证这里确实有色调或明暗变化，是否衬得住主图、衬得清正文由评审看图决定。
+- `composition` 填 `regions`（成稿中相互作用的两处）、`relationship`（相对大小、依附、叠压、留白或比较关系）及 `effect`（观众从中读出什么）。借用整页时，再标原图对应的 `reference_regions`。各区域均为归一化的 `[x,y,w,h]`。一眼能猜中原图而视觉重心、图文依附或层次已丢失，仍须返工。
+
+对齐合同接受原生文字或文字组的可见边。两处碰巧接近但阅读职责不同，可填 `separate-roles`，用 `ids / attachments / basis` 指出各自所附的证据。普通同排字的测量容差为该方向画幅的 0.2% 或源画布 2 单位，取较大者。对齐判断先看是否属于同组，再用这个容差判断实测偏移。
+
 Review the cover and the hardest mixed-type/image page at presentation scale and close-up. Check font role continuity, subject clearance, small-text contrast, crop/caption correspondence and optical spacing. Judge a poster's overall balance by looking at its type, image, light and negative space together. On an information page, verify the intended reading order by locating the main claim, evidence and details. A geometric pass establishes only the measurable layout.
 
 Suggested optional profile fields: `type_relationships` (role, page family, placement, image anchor, purpose), `page_type_variations` (page, roles used, reason), `font_sources` (actual family/style, official source, license, local file), and `substitutions` (reference observation, chosen match, visual consequence). These are design records, not slide copy.
+
+## 段落编辑与换行
+
+先想用户会把哪些字一起选中、改写或移动。大纲的 `content` 按这个单位保存完整文案。普通正文、说明、长图注和一条列表项即使折成多行也各用一个原生文本框。另起的结论、另一幅图的标注、不同栏的文字各自成框。行内的加粗、数字、颜色变化仍是原段的文字格式。不能把几行独立文本框编组充当一段。
+
+制作 SVG 用一个有唯一 ID 的 `<text>` 承载一段，首行写在父元素，后续行用同一个 x 和统一的正 dy。连续正文标 `data-ref-flow="wrap"`，使预览分行在新导出的 PPTX 中成为自动换行。行内强调只设样式，避免绝对 y、单独偏移或逐行生成 `<text>`。先按需要编辑的完整短语分行，英文单词、数值和单位尽量留在同一行。
+
+```xml
+<text id="observation" x="60" y="108" font-size="24" fill="#17212C" data-ref-flow="wrap">灯光落在玻璃上，<tspan x="60" dy="34">远处的招牌还能辨认，</tspan><tspan x="60" dy="34">近处的字却被反光遮住。</tspan></text>
+<text id="takeaway" x="60" y="232" font-size="24" font-weight="700" fill="#154D91" data-ref-flow="label">把拍摄位置向左移一步。</text>
+```
+
+- 需要固定断行的标题、诗行或竖排短签用 `data-ref-flow="fixed"`，同框保留断行。独立标签和另起的结论用 `label`。只有确有不同附着对象或独立用途时才分框。固定模板原件、原生表格、图表及艺术字仍遵守各自的编辑范围。
+- 试排时核对最长一段和最容易误并的邻接文字。报疑似拆行时回看原话、阅读顺序和图文关系，修正源文件，禁止用逐行标注标签跳过检查。
+- 导出与交付要核对真实文本框，确认整段只需一次进入编辑状态，正文增删字会自然换行，结论可单独移动。对代表页在新稿临时副本上做一次首行增删测试，再检查行首标点、被截断的数字和单位、末行及相邻结论。自动换行受字体和阅读器影响，出现孤立标点或溢出就调整可用宽度、取词和间隔。保留指定原话，禁止添加隐形占位字符或拆成逐行文本框来对齐预览。

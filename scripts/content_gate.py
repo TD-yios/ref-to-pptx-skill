@@ -8,9 +8,12 @@ from collections import Counter
 from pathlib import Path
 
 from production_policy import POSTER_STUDY_FIELDS, independent_reviewer, poster_review_applies
+from production_review import check_research, load_originals, original_needed, plan_coverage
+from reading_review import information_pages, reader_questions, validate_reading_plan
+from information_density import review_plan as review_information_density
 from grounded_images import review_rows as photo_review_rows
 from poster_checklist import SCAN_ZONES, small_copy_groups
-from reference_fidelity import enabled as fidelity_enabled, page_rows as fidelity_rows, source_report, unique_object
+from reference_fidelity import check_borrowed_scope, enabled as fidelity_enabled, page_rows as fidelity_rows, source_report, unique_object
 from review_archive import DIRECTORY as REVIEW_HISTORY, prerequisite_rounds, require_content as require_archived_review
 from workflow_version import require_version
 
@@ -32,13 +35,13 @@ def need_text(value, field):
 
 
 def load(path):
-    return json.loads(path.read_text(encoding='utf-8-sig'))
+    return json.loads(path.read_text(encoding='utf-8-sig'), object_pairs_hook=unique_object)
 
 
 def independent_review(review, stage, author, base=None, *, allow_returned=False):
     """Check declared separation and traceable evidence, not agent identity or actual viewing."""
     need_text(author, 'content_intake.author')
-    if not independent_reviewer(review['reviewer'], author):
+    if not isinstance(review, dict) or not independent_reviewer(review.get('reviewer'), author):
         raise ValueError(f'{stage} reviewer must differ from the declared author')
     minimum = review.get('minimum')
     if type(minimum) not in (int, float) or not math.isfinite(minimum) or not 0 < minimum <= 100:
@@ -76,7 +79,10 @@ def independent_review(review, stage, author, base=None, *, allow_returned=False
     scale = max(weights)
     normalized = [weight / scale for weight in weights]
     calculated = 20 * math.fsum(score * weight for score, weight in zip(scores, normalized)) / math.fsum(normalized)
-    if not math.isclose(review['score'], calculated, rel_tol=0, abs_tol=0.005000001):
+    total = review.get('score')
+    if type(total) not in (int, float) or not 0 <= total <= 100:
+        raise ValueError(f'{stage} needs a numeric total between 0 and 100')
+    if not math.isclose(total, calculated, rel_tol=0, abs_tol=0.005000001):
         raise ValueError(f'{stage} score must match its weighted items: {calculated:.2f}/100 (round to two decimals)')
 
     expected = review.get('receipt_sha256')
@@ -84,6 +90,7 @@ def independent_review(review, stage, author, base=None, *, allow_returned=False
         raise ValueError(f'{stage} needs a lowercase receipt_sha256 for its review file')
     if base is not None:
         # Relative paths use the plan directory; an explicit absolute work-record path is also valid.
+        need_text(review.get('receipt'), stage + '.receipt')
         path = Path(review['receipt'])
         if not path.is_absolute():
             path = Path(base) / path
@@ -118,6 +125,20 @@ def require_critical_items(review, ids):
     critical = {item['id'] for item in review.get('items', []) if item.get('critical') is True}
     if missing := ids - critical:
         raise ValueError('Independent review is missing required critical items: ' + ', '.join(sorted(missing)))
+
+
+def require_source_coverage(plan, review):
+    require_critical_items(review, {
+        f"source-coverage:{req['source']}" for req in plan.get('requirements', []) if 'source' in req
+    })
+
+
+def require_study_members(plan, original):
+    used = reference_ids(plan)
+    expected = {f'reference-member:{ref}:{key}'
+                for ref, entry in original['references'].items() if ref in used
+                for group in ('labels', 'details') for key in entry['inspection'][group]}
+    require_critical_items(plan['content_intake']['reference_study']['review'], expected)
 
 
 def check_fidelity_plan_review(plan, raw):
@@ -427,13 +448,14 @@ def require_reference_study(plan, review_options, *, deep=False, all_pages=False
 
 def require_reviewed_reference(plan, base, archive):
     intake = plan.get('content_intake', {})
+    check_borrowed_scope(plan)
     if intake.get('review_protocol') != 'independent-v1':
         raise ValueError('The original study needs independent subagent review')
     require_reference_study(plan, {'protocol': 'independent-v1', 'author': intake.get('author'), 'base': base},
                             deep=True, all_pages=True, lettering=True, artwork_policy=True, checklist=True)
     if fidelity_enabled(plan):
-        source_report(plan, base)
-    return require_archived_review(archive, plan, 'reference-study')
+        require_study_members(plan, source_report(plan, base))
+    return require_archived_review(archive, plan, 'reference-study', calibrated=True)
 
 
 def require_poster_type(plan, slide, review, *, checklist=False, plan_review=None):
@@ -590,12 +612,11 @@ def require_poster_layout(slide):
             explanations.append(row[key])
     if sorted(used_visuals) != list(range(1, len(slide['visuals']) + 1)):
         raise ValueError(f'{label}.visuals must place every planned visual exactly once')
-    paragraphs = {''.join(c for c in paragraph.casefold() if c.isalnum())
-                  for text in explanations for paragraph in re.split(r'\n\s*\n', text)}
-    length = sum(map(len, paragraphs))
+    # Keep the same accounting unit used for independently observed reference details.
+    length = sum(map(len, observation_sentences(explanations)))
     if length < POSTER_DESIGN_MINIMUM:
         raise ValueError(f'{label} needs at least {POSTER_DESIGN_MINIMUM} characters of distinct design explanation '
-                         f'({length} recorded), excluding copy, coordinate fields and repeated paragraphs')
+                         f'({length} recorded), excluding copy, coordinate fields and repeated sentences')
 
 
 def require_research_selection(slide, sections, used_sections):
@@ -655,6 +676,8 @@ def require(plan, base=None, *, for_new_build=False, poster_study_depth=False, p
     protocol = receipt.get('review_protocol')
     if protocol not in (None, 'independent-v1'):
         raise ValueError('Unknown content review protocol: ' + str(protocol))
+    if for_new_build and information_pages(plan) and protocol != 'independent-v1':
+        raise ValueError('A new information page needs independent reading questions from the original assignment')
     if archive is None and for_new_build and base is not None and protocol == 'independent-v1':
         archive = base / REVIEW_HISTORY
     strict_posters = {slide['id'] for slide in plan['slides'] if poster_review_applies(plan, slide)
@@ -666,22 +689,38 @@ def require(plan, base=None, *, for_new_build=False, poster_study_depth=False, p
     photo_rows = photo_review_rows(plan, strict=True, base=photo_base or base) if for_new_build or photo_policy else {}
     if photo_rows and protocol != 'independent-v1':
         raise ValueError('AI edits of real photographs need an independent review of the selected original and edit scope')
+    if for_new_build and base is not None:
+        check_borrowed_scope(plan)
+        if (original_needed(plan) or receipt.get('basis', {}).get('kind') == 'research') and protocol != 'independent-v1':
+            raise ValueError('Supplied originals and independent research need a separate reviewer before page design')
+        plan_coverage(plan, load_originals(plan, base))
+        check_research(plan, base)
     review_options = {'protocol': protocol, 'author': receipt.get('author'), 'base': base}
     accepted_review(receipt.get('plan_review'), 'page-plan', **review_options)
+    if protocol == 'independent-v1':
+        require_source_coverage(plan, receipt['plan_review'])
+        if for_new_build:
+            validate_reading_plan(plan)
     if photo_rows:
         require_critical_items(receipt['plan_review'], {f'photo-base:{page}:{key.removesuffix(":identity")}'
                                for page, rows in photo_rows.items() for key in rows if key.endswith(':identity')})
     if strict_posters:
         require_critical_items(receipt['plan_review'], {f'poster-page:{ident}' for ident in strict_posters})
     if fidelity_enabled(plan) and for_new_build:
-        require_fidelity_items(plan, fidelity_rows(plan, source_report(plan, base, partial=True)))
+        original = source_report(plan, base, partial=True)
+        require_study_members(plan, original)
+        require_fidelity_items(plan, fidelity_rows(plan, original))
     basis = receipt.get('basis', {})
     kind = basis.get('kind')
     if kind not in ('research', 'supplied', 'creative'):
         raise ValueError('Record the actual content basis for the presentation')
     if plan['brief']['input_mode'] == 'broad_brief' and kind == 'creative':
-        if any(s.get('page_style', {}).get('family') in receipt.get('information_families', [])
-               for s in plan['slides']):
+        # A display treatment can still promise a factual explanation. The family list
+        # is optional; consult the same role decisions as the new-build reading review.
+        has_information = bool(information_pages(plan)) if for_new_build else any(
+            s.get('page_style', {}).get('family') in receipt.get('information_families', [])
+            for s in plan['slides'])
+        if has_information:
             raise ValueError('A substantive information page needs researched or supplied material')
     sections = basis.get('sections', {})
     if not isinstance(sections, dict):
@@ -775,8 +814,13 @@ def require(plan, base=None, *, for_new_build=False, poster_study_depth=False, p
             if selection_protocol == RESEARCH_SELECTION_PROTOCOL:
                 require_research_selection(slide, sections, used_sections)
     if archive is not None and protocol == 'independent-v1':
-        previous = prerequisite_rounds(archive, plan)
-        outline_round = require_archived_review(archive, plan, 'page-plan')
+        previous = prerequisite_rounds(archive, plan, calibrated=for_new_build)
+        outline_round = require_archived_review(archive, plan, 'page-plan', calibrated=for_new_build)
+        if for_new_build:
+            info = validate_reading_plan(plan)
+            verdict, rubric = json.loads(outline_round['report'].lstrip('\ufeff')), json.loads(outline_round['artifacts']['rubric'].lstrip('\ufeff'))
+            reader_questions(info, verdict, rubric)
+            review_information_density(plan, info, verdict, rubric, base=base)
         if any(item['recorded_at'] > outline_round['recorded_at'] for item in previous.values()):
             raise ValueError('Have the subagent recheck the page plan after the latest research and reference-study approvals')
     return {'status': 'content-and-plan-current', 'pages': len(pages)}

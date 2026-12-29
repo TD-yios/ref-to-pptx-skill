@@ -4,6 +4,8 @@ Read this before a new deck or a substantial visual repair. It is a decision pro
 
 ## Establish what the task actually asks for
 
+For a new deck or substantial visual repair, use [first-draft decisions](first-draft.md) to infer preferences from the assigned material, distinguish them from constraints and test the most consequential interpretation on a real page. Use the existing record and review stages.
+
 Read the supplied content and existing project before designing or questioning. Separate factual sources, style references, mandatory assets, accepted pages and drafts the user rejected. Do not treat the newest file as an approved design merely because it is newest. Recover accepted decisions from the conversation and project records; do not ask the user to repeat them.
 
 Use the existing brief, requirement map and decisions record to state:
@@ -53,6 +55,8 @@ Check mandatory template elements against the source. For a flexible reference, 
 
 For a page with a meaningful [small-type layer](typography-and-image.md#小字的字体编排和近读验收), check that the outline contains the actual text for each group before the trial. Check neighboring groups for the distinct lengths and reading jobs the design calls for. Record the small-type verdict separately from the display title and overall composition. At full-page size, point to where a group supports an image edge, counterbalances a heavy region or carries the eye across an opening, and where space stays clear. In corresponding close crops of HTML, PPTX and reference where applicable, name the actual groups and check font, stroke, spacing, color, contrast and readable association with their subject. Log a page failure when a needed small-type relationship is missing and resolve it after rerendering.
 
+全貌配特写时，先在实渲上找出每个局部对应的主体部位，再沿图边、短线或共同起线读到正确的一段图注。退回指向错误、字组挤到角落或必要图注在预期观看尺寸难读的页。照片与新背景共同组成场景时，检查落地处、接触影、光向、边缘和材质过渡。用同源纹理呼应主体时，指出纹理从哪里进入、在哪里减淡，以及能否保住小字净区。用户用原照片的展陈、纸面或表格作为证据时，核对那些上下文仍看得见。
+
 1. **Choose one page.** Start with the hardest page to implement or the most representative page for the recurring design. Choose from the actual outline and record its stable page ID, real material and what this page tests. For example, a four-panel result checks more of an academic type system than a sparse opening title. A photo-led opening can be the right choice when the photographer’s crop and display type carry the brief.
 2. **Render and inspect the single-page HTML.** Use the intended text, figures and assets at their actual display size. Assess each text role’s family, weight, color and size. Check the reading order, line breaks, contrast and figure details. For an expressive page check the whole composition, including its type-to-image relationship. If a shared choice fails, repair the profile before propagating it. If a local choice fails, update the page. Render again and inspect the changed result. When there is a real reference, compare the two at equal apparent size and check the planned defining relationships.
 3. **Export just that page to an editable PPTX and inspect the actual result.** After HTML passes, use the existing [review and export commands](runtime.md). Compare the PPT render to the inspected HTML for effective font, weight, size, fill, wrapping, contrast, charts and crops as applicable. Confirm that live text and any required chart or diagram remain editable. For an approved lettering image, verify the separate picture and record the editability of that word group. Repair and recheck any conversion failure before scaling.
@@ -61,6 +65,8 @@ For a page with a meaningful [small-type layer](typography-and-image.md#小字�
 The first trial is one page per materially different page family when the brief calls for both, such as posters and information pages in a travel presentation. With a supplied reference for only one family, choose a suitable page prototype for the other. For required fidelity, use the frozen critical criteria for the exported trial. Record the page's quality, its match to the reference, and conversion consistency with HTML as separate decisions. Check the exported trial with the score and evidence verifier before using its design on more pages. If a later page exposes a different consequential risk, such as an image-led composition in a deck that piloted a dense table, do a targeted check of that relationship before reusing it. Keep one full-delivery roster and a separate working scope for the pilot. A localized edit uses the existing project and checks its affected pages. An explicitly HTML-only deliverable uses the HTML inspection and write-back stages.
 
 In the full-deck review, also view the poster and information sequences side by side. Check whether cover, detail and closing compositions bring different viewing distances or reading jobs while recurring colors, typography and other selected anchors still connect them. Recheck the reading path of each page adapted to a new aspect ratio in the final PPTX, including whether readers can still find the necessary supporting content. Reuse a previous verdict only where the relevant source, render and acceptance criteria still match.
+
+按放映顺序连看相邻页。重复若帮助比较、系列识别或停顿就保留，若抹掉本页的读序或层次就修。对有指向的文字，[照它做一次](first-draft.md#读一次真的能指出来的小字)。让评审先指认，再对照作者的解释，复核裁窗、图签、装饰圈和引线有没有把人指错地方。最终 PPTX 若丢失起点、接点或读数，回查裁切和遮挡。记录具体位置与处理。
 
 Automatic checks establish geometry, coverage and evidence freshness. Inspect actual visual qualities and record the specific result in the existing review reports. An adaptation has a reason grounded in the new content or an accepted user choice. A missing core relationship calls for a repair to the relevant choice, asset or layout. Use the counterexamples in [style fidelity](style-fidelity.md) when judging the pilot.
 
@@ -109,6 +115,33 @@ Automatic checks establish geometry, coverage and evidence freshness. Inspect ac
 对高辨识度的小字关系，用同一目标 ID 查看[参考、HTML、PPTX 的同位局部](style-fidelity.md#局部对照关键区域)。写清最容易失败的具体位置及其结果，例如右上回锋是否擦到细字，放大的行内数字有没有抬离基线。首张试排没有覆盖的新风险，如中文竖排的标点方向、长回锋跨组、极窄重字或透明字层遮挡，先在实际交付软件里补查该页的代表局部，再扩展同类处理。
 
 海报靠透视字形建立层次时，在 `poster.detail` 指出字组的上下沿、收放方向、远近尺度、所贴表面及遮笔。按原定判据逐组与参考并看，再查导出页。比如原参考的两组字分别朝相反方向收窄，成稿需要保住这一对方向。关键收放退成整组倾斜、字飘离应贴表面，或物件在 PPTX 中额外挡住可读笔画时，该局部判失败并重排。
+
+## 让导出稿跟上试排效果
+
+先让独立读者在不知道作者预期的情况下读出投影内容，再检查导出损失。运行 PPT 的 checklist 时，局部差异提示在命令输出中，独立盲配表、评审结论和分数都不变。位置按整页宽高的比例给出左、上、宽、高。要独立查看可用下面的只读命令。
+
+    python scripts/projection_diff.py --out WORK
+    python scripts/projection_diff.py --pair HTML.png PPT.png
+
+科研图靠颜色、虚实线或符号分组时，**用放映画面把图例和实图连起来读一遍**。先别看图例旁的文字，辨认每行的形状，再找实际对应的数据，尤其注意小点连成实线及上下标、负号消失。文件里保存了线型也可能在某个查看器里连成一片。先比较目标软件与预览。若只在一个查看器中异常，指出差异所在，别改动受保护的原始图证。能自绘的图按数据重出，配不同点形和就近直标，再回到目标软件看。
+
+项目比对会用已校验的 SVG 定位简单的水平、竖直虚线和矩形上沿。单独对比两张放映图时可给 `--pair` 追加 `--svg 原页.svg`。输出的 `line_changes` 只提示断续与连续或未定位间的明显变化。低反差、位图内曲线、旋转或变换、点距细变仍需人工核查。
+
+需要看细部时，在上述命令末尾加 `--crops WORK/local-comparisons`，只在指定工作目录里写入提示区域的缩小对照。左边为 HTML，右边为 PPT。每页最多三张，内容相同的沿用已有文件。先看缩图，仍有疑点再回看对应原图。不要把审稿裁片放进交付页。
+
+前者先核对导出、渲染与截图的指纹，再找局部变化。后者可对比相同页面在目标软件里的另一次整页渲染，需保持画幅和页码对应。程序找的是颜色与局部对比的变化，不能识别所有错字、读序或审美问题。字体微移、渐变差异和有意适配都可能引起提示。对照关键处的小图或裁片，在已有评审观察里写清影响。没有提示也照常读图。
+
+- 字在文件里，放映时却消失，先查叠放和遮罩。临时隐藏前景，若文字重新出现，检查裁切边界、图层顺序和背景。不要靠重复写一份标题挽救。
+- 图里多出一层天空或一截重复纹理，先把异形裁窗收紧到轮廓的实际边界，按同一比例调整原图取景。检查完整原片与前景裁片能否重新接合。若多个查看器解释不同，又允许前景用图片，仅将该处前景单独渲染成透明图层。保留可编辑的标题、独立原照和裁片源文件，换图时重做对应前景。锁定为原生可调的轮廓按指定保留。
+- 竖排、跨行大字或夹在字间的符号先比首尾字面、最窄空隙和基线。单框与分框的字位在不同软件里可能向相反方向漂移。先试原句整框，核对字体是否回退。逐字造型的短题签可用独立文本框组合，再在目标软件复查。若拆开仍压点，保住字形比例，调字号、上下落点与符号之间的空隙。只把圆点挪到另一字脚下也算冲突。正文和连贯短句保持整段可改，指定母版先依锁定范围处理。
+
+模板样页用真实新题代入。只要能从大纲判断就停在大纲。要校准构图、裁切、字体、字量或可编辑性才进入相应实做环节。把原参考和新主题放在同一尺度，指出借用关系、必要改动和实测薄弱处，未测的阶段留作未测。
+
+**看得见的边沿。** 文字框齐平时，字面仍会因字体、描边、字库替换而高低不一。图像白边也会造成同样的错觉。只在原设计需要对齐时，先按真实放映尺寸看字面、图内可见边与邻近标尺。遇到两段同色字或图标难以判断，可在同一张整页里各圈一块干净区域，给出左、上、宽、高占整页的比例，避开装饰线和其他同色物件。以下为示例，按实际位置和墨色重选。
+
+    python scripts/ink_edges.py html.png wps.png --left .02,.055,.395,.18 --right .42,.055,.56,.18 --ink EE1633 --width 1600
+
+输出 `second_minus_first` 表示按给定画布宽换算后，右侧相对左侧可见上下边的偏移，正值向下。误圈、触边、字体太细或色差过大时可能无读数。弧形字母、光学补偿、故意错落都不应机械拉齐。需要修正时先查实际落地字体、比例和基线。普通标题与正文保留可编辑文本，特殊固定题字确有必要才单独制成可替换轮廓并说明。检查做完后仍要读完整页。涉及重复修改的小组，按[分组试改](revision-and-review.md#分组试改)核实。
 
 ## Carry known failures forward
 

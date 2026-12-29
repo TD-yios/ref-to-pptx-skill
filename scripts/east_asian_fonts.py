@@ -1,4 +1,4 @@
-"""Carry opted-in SVG title fonts into the actual native DrawingML text."""
+"""Apply selected text properties in a single pass over a new export."""
 from collections import Counter
 from pathlib import Path
 import shutil
@@ -35,8 +35,11 @@ def requested_fonts(root, pages):
     return selections
 
 
-def preserve_fonts(pptx, selections):
-    if not selections:
+def preserve_fonts(pptx, selections, *, text_frames=None):
+    from editable_text import prepare_new_slide
+    flowing = {i: blocks for i, blocks in (text_frames or {}).items()
+               if any(b.flow == 'wrap' for b in blocks)}
+    if not selections and not flowing:
         return
 
     # lxml preserves namespace prefixes referenced by mc:Ignorable in Office XML.
@@ -51,7 +54,8 @@ def preserve_fonts(pptx, selections):
         with ZipFile(pptx) as source:
             slide_parts = ordered_slides(source)
             replacements = {}
-            for page, expected in selections.items():
+            for page in sorted(selections.keys() | flowing.keys()):
+                expected = selections.get(page, {})
                 part = slide_parts[page - 1]
                 parser = etree.XMLParser(resolve_entities=False, no_network=True)
                 slide = etree.fromstring(source.read(part), parser)
@@ -69,6 +73,8 @@ def preserve_fonts(pptx, selections):
                             position = next((i for i, child in enumerate(properties) if child.tag in after_east_asian), len(properties))
                             properties.insert(position, face)
                         face.set('typeface', family)
+                if page in flowing:
+                    prepare_new_slide(slide, flowing[page], page)
                 replacements[part] = etree.tostring(slide, encoding='UTF-8', xml_declaration=True, standalone=True)
 
             with NamedTemporaryFile(dir=pptx.parent, suffix='.pptx', delete=False) as temporary:

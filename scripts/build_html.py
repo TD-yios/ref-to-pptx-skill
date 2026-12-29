@@ -10,11 +10,16 @@ from font_trials import check_svg as check_trial_fonts, validate_trials
 from font_screening import PROTOCOL as FONT_SCREENING_PROTOCOL
 from grounded_images import review_rows as photo_review_rows
 from production_policy import POSTER_REVIEW_PROTOCOL, poster_review_applies
+from production_review import original_needed
+from reading_review import information_pages
+from supporting_copy import review_outline as review_supporting_copy
+from information_density import PROTOCOL as INFORMATION_DENSITY_PROTOCOL
 from reference_fidelity import enabled as fidelity_enabled
 from type_peers import verify_svg_peers
+from editable_text import blocks as check_editable_text
 from style_review import targets as validate_style_targets
 from delivery_scope import validate as validate_scope, roster as check_roster
-from review_archive import DIRECTORY as REVIEW_HISTORY, copy_content_history, copy_pilot_history, require_expansion
+from review_archive import DIRECTORY as REVIEW_HISTORY, copy_content_history, copy_pilot_history, require_content, require_expansion
 from workflow_version import current_version
 def initialize(spec_path,out):
     spec=read(spec_path);base=spec_path.parent
@@ -40,6 +45,7 @@ def initialize(spec_path,out):
         raise ValueError('First save the detailed outline; provide plan in the spec (see brief-and-outline.md)')
     content_review_required = False
     archive_required = False
+    supporting_copy_required = False
     expansion = None
     strict_reference = False
     trials = None
@@ -52,10 +58,19 @@ def initialize(spec_path,out):
             raise ValueError('Identify the poster pages in the plan before building the preview')
         standard_review = families is not None or bool(posters) or bool(reference_ids(plan))
         edited_photos = photo_review_rows(plan)
-        content_review_required = standard_review or bool(edited_photos)
+        content_review_required = (standard_review or bool(edited_photos) or original_needed(plan) or bool(information_pages(plan))
+                                   or plan.get('content_intake', {}).get('review_protocol') == 'independent-v1'
+                                   or plan.get('content_intake', {}).get('basis', {}).get('kind') == 'research')
         if content_review_required:
             require_content_review(plan, plan_path.parent, for_new_build=True)
             archive_required = plan.get('content_intake', {}).get('review_protocol') == 'independent-v1'
+            if archive_required and information_pages(plan):
+                approval = require_content(plan_path.parent / REVIEW_HISTORY, plan, 'page-plan', calibrated=True)
+                rubric = json.loads(approval['artifacts']['rubric'].lstrip('\ufeff'))
+                # An older archived approval can still rebuild its deck. Only the assessed scope can pass.
+                supporting_copy_required = 'supporting_copy' in rubric
+                if supporting_copy_required:
+                    review_supporting_copy(information_pages(plan), rubric, json.loads(approval['report'].lstrip('\ufeff')))
         if (posters or strict_reference) and len(slides) > 1:
             expansion = require_expansion(plan_path.parent / REVIEW_HISTORY, plan, base=plan_path.parent)
         open_design = plan['brief']['input_mode'] != 'existing_deck'
@@ -93,8 +108,11 @@ def initialize(spec_path,out):
             if not any(i in target['pages'] for target in style_targets.values()):
                 raise ValueError(f'{ident} needs a visual style target for its own poster review')
         check_trial_fonts(svg, source.parent, trials, ident, planned.get('font_review', {}), slide_plan=planned)
+        check_editable_text(svg, i, planned.get('content', ()))
         verify_svg_peers(svg, planned.get('type_peers'), i)
         prepared_pages.append((row, ident, source, svg))
+    from raster_roles import prepare as prepare_rasters
+    bound_pictures = prepare_rasters(plan, prepared_pages) if plan_path else {}
     for d in ['project/svg_output','project/images','project/notes']:(out/d).mkdir(parents=True,exist_ok=True)
     save(out/'project/style-profile.json',profile)
     if plan_path:
@@ -143,6 +161,8 @@ const pageCount='''+str(len(pages))+''';let current=1;function show(n){current=M
     (out/'preview.html').write_text(document,encoding='utf-8')
     save(out/'delivery-scope.json',scope)
     build = {'schema':3,'title':title,'canvas':canvas,'pages':pages,'scope_sha256':sha(out/'delivery-scope.json'),'planning_required':bool(plan_path),'content_review_required':content_review_required,'font_trials_required':trials is not None,'planning_exemption':spec.get('planning_waiver')}
+    if bound_pictures:
+        build['raster_roles'] = bound_pictures
     if plan_path:
         build['photo_grounding_required'] = True
         if open_design:
@@ -151,6 +171,8 @@ const pageCount='''+str(len(pages))+''';let current=1;function show(n){current=M
             build['font_screening_inputs'] = {role: proof['blind'] for role, proof in font_evidence.items()}
         if open_design and trials:
             build['verified_font_trials_sha256'] = digest(trials)
+        if original_needed(plan):
+            build['original_inventory_sha256'] = plan['content_intake']['original_inventory']['sha256']
         try:
             build['photo_plan_base'] = os.path.relpath(plan_path.parent, out.resolve())
         except ValueError:  # The plan can be on a different Windows volume.
@@ -166,6 +188,12 @@ const pageCount='''+str(len(pages))+''';let current=1;function show(n){current=M
             save(out/'project/reference-fidelity.json', proof)
     if archive_required:
         build['review_archive_required'] = True
+        if information_pages(plan):
+            build['reading_review_required'] = True
+            if supporting_copy_required:
+                build['supporting_copy_review_required'] = True
+            build['information_density_protocol'] = INFORMATION_DENSITY_PROTOCOL
+            build['visual_finish_review'] = True
     if plan_path and any(poster_review_applies(plan, slide) for slide in plan['slides']):
         build['poster_review_protocol'] = POSTER_REVIEW_PROTOCOL
         build['poster_artwork_required'] = True

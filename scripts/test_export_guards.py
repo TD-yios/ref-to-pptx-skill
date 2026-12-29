@@ -1,5 +1,5 @@
 """Exercise export failure modes against copies of a real exported deck."""
-import argparse, json, subprocess, sys, zipfile
+import argparse, json, os, subprocess, sys, zipfile
 import xml.etree.ElementTree as E
 from pathlib import Path
 from project_state import sha, save
@@ -11,7 +11,7 @@ def main():
     ap.add_argument('--out',required=True,type=Path)
     a=ap.parse_args();a.out.mkdir(parents=True,exist_ok=True)
     tiny=a.out/'tiny-frame.pptx';external=a.out/'external-edit.pptx'
-    if tiny.exists() or external.exists():raise FileExistsError('Use a new test directory')
+    if any(a.out.iterdir()):raise FileExistsError('Use a new, empty test directory')
     original=verify(a.pptx)
     assert original['status']=='passed',original
     with zipfile.ZipFile(a.pptx) as source,zipfile.ZipFile(tiny,'w',zipfile.ZIP_DEFLATED) as dest:
@@ -31,12 +31,20 @@ def main():
     assert bad['status']=='failed' and bad['tiny_text_frames'],bad
     external.write_bytes(a.pptx.read_bytes())
     before=sha(external)
+    # The CLI checks the build before looking at the previous export. Create a
+    # self-contained legacy fixture. Never insert a test manifest in a live build.
+    save(a.out/'build.json',{'planning_required':False,'pages':original['pages']})
     save(a.out/'export-manifest.json',{'pptx':str(external.resolve()),'pptx_sha256':before})
+    command=[sys.executable,str(Path(__file__).with_name('export_pptx.py')),'--out',str(a.out),'--pptx',str(a.out/'must-not-export.pptx')]
+    env=dict(os.environ,PYTHONUTF8='1')
+    env['PPT_MASTER_SKILL_DIR']=str(a.out.resolve()/'missing-converter')
+    control=subprocess.run(command,capture_output=True,text=True,encoding='utf-8',env=env)
+    assert control.returncode and 'PPT Master directory does not exist' in control.stderr,control.stderr
     with external.open('ab') as f:f.write(b'External edit simulation')
-    result=subprocess.run([sys.executable,str(Path(__file__).with_name('export_pptx.py')),'--out',str(a.out),'--pptx',str(a.out/'must-not-export.pptx')],capture_output=True,text=True,encoding='utf-8')
+    result=subprocess.run(command,capture_output=True,text=True,encoding='utf-8',env=env)
     assert result.returncode and 'edited outside this project' in result.stderr,result.stderr
     assert not (a.out/'must-not-export.pptx').exists()
-    report={'status':'passed','tests':['real deck control passes','tiny native text frame rejected','externally modified PPT blocks stale-source export'],'tiny_frame_evidence':bad['tiny_text_frames']}
+    report={'status':'passed','tests':['real deck control passes','tiny native text frame rejected','unchanged file reaches converter selection','externally modified PPT blocks stale-source export'],'tiny_frame_evidence':bad['tiny_text_frames']}
     save(a.out/'export-guard-tests.json',report)
     print(json.dumps(report,ensure_ascii=False))
 

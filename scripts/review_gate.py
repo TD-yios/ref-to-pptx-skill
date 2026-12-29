@@ -1,9 +1,11 @@
 """Bind the agent's actual visual review to exact source, screenshots and exported PPTX."""
 import argparse
 import json
+import sys
 from math import ceil, floor
 from pathlib import Path
 import xml.etree.ElementTree as ET
+import supporting_copy
 
 from pilot_delivery import register as register_pilot, require as require_pilots
 from grounded_images import PHOTO_AUTHOR_KEY, PHOTO_CHECK_KEY, review_rows as photo_review_rows
@@ -15,11 +17,15 @@ from poster_checklist import CHECKLIST_KEY, rows_for_slide
 from production_policy import (DENSITY_PROTOCOL, POSTER_REVIEW_PROTOCOL, check_review_scope,
                                density_required, poster_review_applies)
 from project_state import checked, digest, read, save, sha, verify_manifest
+from information_density import PROTOCOL as INFORMATION_DENSITY_PROTOCOL
+from information_layout import add_layout_rows, blind_form, check_first_verdict, first_read, record_first
+from reading_review import (AUTHOR as READING_AUTHOR, CHECKS as READING_CHECKS, add_checks as add_reading_checks,
+                            information_pages, observation_fields as reading_fields, sequence_boards)
 from review_evidence import (DENSITY_EVIDENCE_KEY, DENSITY_STATUSES, POSTER_AUTHOR_KEY, POSTER_CHECKS, POSTER_EVIDENCE_KEY, check_current_export,
-                             REVIEW_CHECKLISTS, page_evidence, pending_pages, read_reviewer_file, save_observations,
-                             verify_reviewer_file)
+                             REVIEW_CHECKLISTS, member_fields, page_evidence, pending_pages, read_reviewer_file, save_observations,
+                             requires_receipt, verify_reviewer_file)
 from review_findings import require as require_findings
-from review_archive import DIRECTORY as REVIEW_HISTORY, markdown_history, require_latest
+from review_archive import DIRECTORY as REVIEW_HISTORY, markdown_history, require_content, require_latest
 from verify_pptx import verify, verify_authored_content
 
 
@@ -43,8 +49,10 @@ def evidence(root, stage):
         raise ValueError('The compiled reference-fidelity proof is missing')
     if (check_density or check_posters or photos or frozen) and [slide['id'] for slide in slides] != [page['id'] for page in build['pages']]:
         raise ValueError('Page review requires the current plan to match the slide order')
-    html_rows = page_evidence(root, build, 'html') if frozen and stage == 'ppt' else {}
-    sequence = {page: row['screenshot_sha256'] for page, row in rows.items()} if html_rows and len(slides) > 1 else {}
+    deliveries = [r for r in plan.get('requirements', []) if build.get('original_inventory_sha256')
+                  and r.get('source') and r['delivery']['where'] == 'screen']
+    html_rows = page_evidence(root, build, 'html') if (frozen or deliveries) and stage == 'ppt' else {}
+    sequence = {page: row['screenshot_sha256'] for page, row in rows.items()} if frozen and html_rows and len(slides) > 1 else {}
     for number, slide in enumerate(slides, 1):
         design = slide.get('design', {})
         page = str(number)
@@ -58,6 +66,14 @@ def evidence(root, stage):
             rows[str(number)][PHOTO_CHECK_KEY] = photos[slide['id']]
             rows[str(number)][PHOTO_AUTHOR_KEY] = plan.get('content_intake', {}).get('author')
         relation_rows = {}
+        for req in deliveries:
+            delivery = req['delivery']
+            if delivery['page'] == slide['id']:
+                relation_rows['supplied:' + req['id']] = {
+                    'source_locator': req['source'] + ' / ' + req['locator'],
+                    'required_content': req['text'], 'expected': delivery.get('visual') or delivery['quote'],
+                    'output_region': delivery.get('region'), 'html_sha256': html_rows.get(page, {}).get('screenshot_sha256'),
+                    'failure': 'Required content is absent, obscured or attributed to the wrong evidence.'}
         for ident, row in frozen.get(slide['id'], {}).items():
             relation_rows[ident] = {**row, 'original': str(ref_base / row['original'])}
             if html_rows:
@@ -65,7 +81,7 @@ def evidence(root, stage):
         if sequence:
             neighbors = {str(other): sequence[str(other)] for other in (number - 1, number, number + 1) if str(other) in sequence}
             relation_rows['deck-variation'] = {'neighbor_screenshots': neighbors,
-                'failure': 'The page loses its planned reading order, density or composition next to adjacent pages.'}
+                'failure': 'Check reading order, local crowding and added decoration against the audience task. A shared school or data-comparison layout can pass unchanged.'}
         if relation_rows:
             rows[page][REF_CHECK_KEY] = relation_rows
             rows[page][REF_AUTHOR_KEY] = plan['content_intake']['author']
@@ -82,6 +98,17 @@ def evidence(root, stage):
                 rows[str(number)][POSTER_AUTHOR_KEY] = plan.get('content_intake', {}).get('author')
             if build.get('poster_copy_checklist_required'):
                 rows[str(number)][CHECKLIST_KEY] = rows_for_slide(plan, slide)
+    copy_rules = {}
+    if build.get('reading_review_required') or (plan.get('content_intake', {}).get('review_protocol') == 'independent-v1'
+                                                and any('reading' in slide for slide in slides)):
+        approval = require_content(root / REVIEW_HISTORY, plan, 'page-plan', calibrated=True)
+        rubric = json.loads(approval['artifacts']['rubric'].lstrip('\ufeff'))
+        add_reading_checks(root, build, plan, stage, rows, json.loads(approval['report'].lstrip('\ufeff')), rubric)
+        if build.get('information_density_protocol') == INFORMATION_DENSITY_PROTOCOL:
+            add_layout_rows(ref_base, plan, frozen, information_pages(plan), rows, rubric, READING_CHECKS)
+        if build.get('supporting_copy_review_required') or 'supporting_copy' in rubric:
+            copy_rules = supporting_copy.review_outline(information_pages(plan), rubric, json.loads(approval['report'].lstrip('\ufeff')))
+    supporting_copy.attach(root, stage, build, rows, copy_rules)
     return rows
 
 
@@ -124,6 +151,16 @@ def reference_comparisons(root, stage, page, proof, rows):
     rendered = root / 'screenshots' / f'{int(page):02}.png'
     written = set()
     for item in rows.values():
+        if 'required_content' in item:
+            images = [rendered]
+            labels = ['HTML']
+            if stage == 'ppt':
+                images.append(root / 'ppt-render' / f'{int(page):02}.png')
+                labels.append('PPTX')
+            path = folder / f'{digest([item, proof["screenshot_sha256"]])}-content.png'
+            review_board(path, images, [item['output_region']] * len(images), labels)
+            item['comparison'] = str(path)
+            continue
         if 'neighbor_screenshots' in item:
             neighbors = item['neighbor_screenshots']
             path = folder / f'{digest(neighbors)}-sequence.png'
@@ -150,7 +187,11 @@ def reference_comparisons(root, stage, page, proof, rows):
 def checklist(root, stage):
     """Prepare the independent review form before a reviewer sees the candidate."""
     form = {}
-    for page, proof in evidence(root, stage).items():
+    rows = evidence(root, stage)
+    first = {page: first_read(root, stage, page, proof, proof[READING_CHECKS]['layout'])
+             for page, proof in rows.items() if 'layout' in proof.get(READING_CHECKS, {})}
+    boards = sequence_boards(root, stage, rows)
+    for page, proof in rows.items():
         if not any(category in proof for category, _, _ in REVIEW_CHECKLISTS):
             continue
         form[page] = {'reviewer': '', 'observation': '', 'screenshot_sha256': proof['screenshot_sha256']}
@@ -165,8 +206,27 @@ def checklist(root, stage):
             if category == REF_CHECK_KEY:
                 reference_comparisons(root, stage, page, proof, form[page][category])
             for item in form[page][category].values():
+                if category == READING_CHECKS:
+                    fields = reading_fields(item)
+                    item.pop('text', None)  # The reviewer reads the rendered page, not a transcript.
+                    if 'text_edges' in item:
+                        item['text_ids'] = list(item.pop('text_edges'))
+                        item.pop('type_samples', None)
+                        item.pop('foreground', None)
+                        item.pop('picture_regions', None)
+                    for hidden in ('options', 'accepted_choices', 'source_structure', 'outline_copy'):
+                        item.pop(hidden, None)
+                    for field in fields:
+                        item[field] = None
+                    item.pop('pass_if', None)  # Compare to the frozen criterion after the blind reading.
+                    if 'peers' in item:
+                        item['overview'] = boards
+                    if 'choice' in fields:
+                        item.update({k:first[page].get(k) for k in fields})
                 if 'expected_lines' in item:
                     item['observed_lines'] = None
+                for field in member_fields(item):
+                    item[field] = ''
         if DENSITY_EVIDENCE_KEY in proof:
             form[page]['density'] = {'status': 'pending', 'observation': ''}
     return form
@@ -191,18 +251,23 @@ def require(root, stage):
         reference = (' Every frozen reference relation needs an independent passing verdict.'
                      if any(REF_CHECK_KEY in rows[str(page)] for page in todo) else '')
         raise ValueError(f'Inspect and record {stage} pages {todo}. Each needs a current, page-specific observation.'
-                         f'{density}{poster}{matrix}{photos}{reference}')
+                         f'{density}{poster}{matrix}{photos}{reference}' +
+                         (' Check every audience question and the information-page sequence.'
+                          if any(READING_CHECKS in rows[str(p)] for p in todo) else ''))
     build = read(root / 'build.json')
-    if build.get('review_archive_required') or any(PHOTO_AUTHOR_KEY in row or REF_AUTHOR_KEY in row for row in rows.values()):
+    if build.get('review_archive_required') or any(PHOTO_AUTHOR_KEY in row or requires_receipt(row) for row in rows.values()):
         saved = read(root / 'visual-review.json')[stage]
         for page, row in rows.items():
-            if any(key in row for key in (POSTER_AUTHOR_KEY, PHOTO_AUTHOR_KEY, REF_AUTHOR_KEY)):
+            if any(key in row for key in (POSTER_AUTHOR_KEY, PHOTO_AUTHOR_KEY, REF_AUTHOR_KEY, READING_AUTHOR)):
                 archived = require_latest(root / REVIEW_HISTORY, stage, page, row, saved[page]['reviewer'])
                 observed = {key: value for key, value in saved[page].items() if key != 'evidence'}
                 if archived['artifacts']['observation'] != observed:
                     raise ValueError(f'The current {stage} observation for page {page} differs from the archived report')
-                if REF_AUTHOR_KEY in row:
+                if requires_receipt(row):
                     verify_reviewer_file(root, page, archived, observed)
+                match = row.get(READING_CHECKS, {}).get('layout')
+                if match:
+                    check_first_verdict(root, stage, page, row, match, saved[page]['reviewer'], saved[page][READING_CHECKS]['layout'])
     if build.get('poster_copy_checklist_required'):
         require_current_poster_outline(root, build)
     if stage == 'html' and not (root / 'project/reference-fidelity.json').is_file():
@@ -273,7 +338,7 @@ def finalize(root):
     except ValueError as error:
         if report_path.is_file():
             previous = read(report_path)
-            if previous.get('font_screening_sha256'):
+            if previous.get('font_screening_sha256') or previous.get('supporting_copy_review', {}).get('pages'):
                 save(report_path, {'status': 'rejected', 'error': str(error)})
         raise
     try:
@@ -302,6 +367,16 @@ def finalize(root):
         result['checks'].append('Independent blind lettering selection and separate native similarity and new-page fit judgments')
     if density_required(project_plan(root)):
         result['checks'].append('Per-page density reviewed against HTML and PPT renders')
+    if build.get('reading_review_required'):
+        result['checks'].append('Independent information-page reading and full-sequence comparison in HTML and PPT renders')
+    if build.get('information_density_protocol'):
+        result['checks'].append('Each information page met its independently verified on-screen fact minimum in HTML and PPTX')
+    saved_ppt = read(root / 'visual-review.json').get('ppt', {})
+    copy_pages = [p['id'] for p in build['pages'] if any(
+        key.startswith('supporting-copy') for key in saved_ppt.get(str(p['page']), {}).get(READING_CHECKS, {}))]
+    result['supporting_copy_review'] = {'status': 'passed' if copy_pages else 'not_assessed', 'pages': copy_pages}
+    if copy_pages:
+        result['checks'].append('Explanatory text groups and their visual hierarchy independently read in HTML and PPTX on the listed pages')
     if build.get('poster_review_protocol') == POSTER_REVIEW_PROTOCOL:
         result['checks'].append('Poster composition, close detail and type roles reviewed in HTML and PPT renders')
     if exported.get('native_data'):
@@ -326,7 +401,7 @@ def finalize(root):
 
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('action', choices=['checklist', 'pending', 'record', 'finalize', 'finalize-preview', 'register-pilot', 'check-pilots'])
+    p.add_argument('action', choices=['blind-layout', 'record-layout', 'checklist', 'pending', 'record', 'finalize', 'finalize-preview', 'register-pilot', 'check-pilots', 'register-copy'])
     p.add_argument('--out', required=True, type=Path)
     p.add_argument('--stage', choices=['html', 'ppt'], default='html')
     p.add_argument('--pages')
@@ -341,11 +416,26 @@ if __name__ == '__main__':
     p.add_argument('--review', type=Path, help='Schema-2 pilot review of the rendered PPT')
     a = p.parse_args()
     root = a.out.resolve()
-    if a.action == 'checklist':
-        result = checklist(root, a.stage)
+    if a.action in ('blind-layout', 'checklist'):
+        result = (blind_form(root, a.stage, evidence(root, a.stage), READING_CHECKS) if a.action == 'blind-layout'
+                  else checklist(root, a.stage))
+        if a.action == 'checklist' and a.stage == 'ppt':
+            from projection_diff import review_notice
+            notice = review_notice(root)
+            if notice:
+                print(notice, file=sys.stderr)
         if a.output:
             save(a.output, result)
             result = {'checklist': str(a.output), 'pages': list(result)}
+    elif a.action == 'record-layout':
+        if not (a.file and a.reviewer_sha256):
+            p.error('record-layout needs --file and --reviewer-sha256 from the independent first reader')
+        result = {'first_readings': record_first(root, a.stage, evidence(root, a.stage), a.file.read_bytes(),
+                                                a.reviewer_sha256, READING_CHECKS, READING_AUTHOR)}
+    elif a.action == 'register-copy':
+        if not a.file:
+            p.error('register-copy needs --file with the affected slide IDs and the explanatory jobs')
+        result = {'supporting_copy_pages': supporting_copy.register(root, a.file.resolve())}
     elif a.action == 'pending':
         result = {'stage': a.stage, 'needs_visual_review': pending(root, a.stage)}
     elif a.action == 'record':

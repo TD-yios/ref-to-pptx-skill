@@ -10,8 +10,11 @@ from grounded_images import PHOTO_CHECK_KEY
 from production_policy import POSTER_REVIEW_PROTOCOL, independent_reviewer, poster_review_applies
 from poster_checklist import CHECKLIST_KEY
 from project_state import digest, read
-from reference_fidelity import REF_CHECK_KEY, enabled as fidelity_enabled, page_rows, pilot_coverage, source_report
+from reference_fidelity import REF_CHECK_KEY, check_borrowed_scope, enabled as fidelity_enabled, page_rows, pilot_coverage, source_report
 from workflow_version import current_version, require_version
+from information_density import review_plan as review_information_density
+from supporting_copy import review_outline as review_supporting_copy
+from reading_review import CHECKS as READING_CHECKS, check_pilot_questions, reader_questions, validate_reading_plan
 
 
 DIRECTORY = 'review-history'
@@ -32,7 +35,7 @@ def read_round(path):
     row = read(path)
     if row.get('id') != path.stem or digest({key: row[key] for key in RECORD_FIELDS}) != path.stem:
         raise ValueError(f'Archived review record changed: {path}')
-    if ('workflow_sha256' in row['version'] or REF_CHECK_KEY in row['version']) and row.get('order_sha256') != round_order(row):
+    if ('workflow_sha256' in row['version'] or REF_CHECK_KEY in row['version'] or READING_CHECKS in row['version']) and row.get('order_sha256') != round_order(row):
         raise ValueError(f'Archived review order changed: {path}')
     return row
 
@@ -110,6 +113,11 @@ def content_version(review, artifact):
 
 def current_content_version(plan, stage, review, artifact):
     version = content_version(review, artifact)
+    intake = plan['content_intake']
+    if intake.get('original_inventory') and stage in ('research', 'page-plan'):
+        version['original_inventory_sha256'] = intake['original_inventory']['sha256']
+    if stage == 'research' and 'preparation' in intake['basis']:
+        version['preparation_sha256'] = digest(intake['basis']['preparation'])
     if fidelity_enabled(plan):
         version['workflow_sha256'] = current_version()['sha256']
         if stage != 'research':
@@ -121,12 +129,19 @@ def content_subject(plan, stage):
     return digest([slide['id'] for slide in plan['slides']]) if stage == 'page-plan' else 'deck'
 
 
-def require_content(archive, plan, stage):
+def require_content(archive, plan, stage, *, calibrated=False):
     review, artifact, _ = content_stage(plan, stage)
     version = current_content_version(plan, stage, review, artifact)
     current = require_latest(archive, stage, content_subject(plan, stage), version, review['reviewer'])
     if not isinstance(current['report'], str) or sha_bytes(current['report'].encode('utf-8')) != review['receipt_sha256']:
         raise ValueError(f'The archived {stage} report differs from the independent review receipt')
+    if calibrated:
+        from production_review import scored_evidence
+        scored_evidence(review, current['report'].encode('utf-8'), artifact=artifact['artifact_sha256'],
+                        inventory=version.get('original_inventory_sha256'), stage=stage, version=version)
+        rubric = current['artifacts'].get('rubric')
+        if not isinstance(rubric, str) or sha_bytes(rubric.encode('utf-8')) != review['rubric']['sha256']:
+            raise ValueError(f'{stage}: archive the unchanged rubric fixed before scoring')
     if stage == 'reference-study' and fidelity_enabled(plan):
         raw = current['artifacts'].get('fidelity_report')
         if not isinstance(raw, str) or sha_bytes(raw.encode('utf-8')) != version['fidelity_sha256']:
@@ -137,13 +152,13 @@ def require_content(archive, plan, stage):
     return current
 
 
-def prerequisite_rounds(archive, plan):
+def prerequisite_rounds(archive, plan, *, calibrated=False):
     stages = []
     if plan['content_intake']['basis']['kind'] == 'research':
         stages.append('research')
     if plan.get('reference_selection'):
         stages.append('reference-study')
-    return {stage: require_content(archive, plan, stage) for stage in stages}
+    return {stage: require_content(archive, plan, stage, calibrated=calibrated) for stage in stages}
 
 
 def copy_content_history(source, destination):
@@ -161,38 +176,74 @@ def copy_pilot_history(decision, destination):
         shutil.copytree(source, destination / 'pilots' / digest(family)[:16])
 
 
-def archive_content(plan_path, archive, stage, response):
-    from content_gate import check_fidelity_plan_review, independent_review
-    plan = read(plan_path)
+def check_receipt(plan, stage, base):
+    """Validate the supplied independent files without recording a decision."""
+    from content_gate import independent_review
+    from production_review import scored_evidence, frozen_rubric
+    if stage not in CONTENT_STAGES:
+        raise ValueError(f'Unknown content stage: {stage}')
     intake = plan['content_intake']
     if intake.get('review_protocol') != 'independent-v1':
-        raise ValueError('Archive the report from an independent-v1 review')
+        raise ValueError('Use the report from an independent-v1 review')
     review, artifact, artifact_file = content_stage(plan, stage)
-    independent_review(review, stage, intake.get('author'), plan_path.parent, allow_returned=True)
-    requirements = review['issues']
-    passed = (requirements == [] and review['score'] >= review['minimum']
-              and all(item['score'] >= 4 for item in review['items'] if item.get('critical')))
-    if passed and stage == 'page-plan':
-        prerequisite_rounds(archive, plan)
-    report = (plan_path.parent / review['receipt']).read_bytes()
+    independent_review(review, stage, intake.get('author'), base, allow_returned=True)
+    report = (base / review['receipt']).read_bytes()
     if sha_bytes(report) != review['receipt_sha256']:
-        raise ValueError('The review report changed before archiving')
+        raise ValueError('The independent report changed while it was being checked')
+    version = current_content_version(plan, stage, review, artifact)
+    expected = dict(version)
+    if 'workflow_sha256' not in expected and 'workflow_sha256' in json.loads(report.decode('utf-8-sig')):
+        expected['workflow_sha256'] = current_version()['sha256']
+    scored_evidence(review, report, artifact=artifact['artifact_sha256'], stage=stage,
+                    inventory=version.get('original_inventory_sha256'), version=expected)
+    rubric = frozen_rubric(review, stage, base)
     if stage == 'page-plan' and fidelity_enabled(plan):
+        from content_gate import check_fidelity_plan_review
         check_fidelity_plan_review(plan, report.decode('utf-8'))
     if artifact_file:
-        body = (plan_path.parent / artifact_file).read_bytes()
+        body = (base / artifact_file).read_bytes()
         if sha_bytes(body) != artifact['artifact_sha256']:
             raise ValueError('The reviewed source changed before archiving')
         snapshot = {Path(artifact_file).name: body.decode('utf-8')}
     else:
         snapshot = {'plan.json': {key: value for key, value in plan.items() if key != 'content_intake'}}
+    return review, report, rubric, version, snapshot
+
+
+def archive_content(plan_path, archive, stage, response):
+    from content_gate import load, require_source_coverage, require_study_members
+    from production_review import check_research, load_originals, plan_coverage
+    plan = load(plan_path)
+    intake = plan['content_intake']
+    review, report, rubric, version, snapshot = check_receipt(plan, stage, plan_path.parent)
+    requirements = review['issues']
+    passed = (requirements == [] and review['score'] >= review['minimum']
+              and all(item['score'] >= 4 for item in review['items'] if item.get('critical')))
+    if passed and stage in ('reference-study', 'page-plan'):
+        check_borrowed_scope(plan)
+    if passed and stage == 'page-plan':
+        plan_coverage(plan, load_originals(plan, plan_path.parent))
+        require_source_coverage(plan, review)
+        prerequisite_rounds(archive, plan, calibrated=True)
+    if passed and stage == 'research':
+        load_originals(plan, plan_path.parent)
+        check_research(plan, plan_path.parent)
+    if passed and stage == 'page-plan':
+        pages = validate_reading_plan(plan)
+        verdict, criteria = json.loads(report.decode('utf-8-sig')), json.loads(rubric.lstrip('\ufeff'))
+        questions = reader_questions(pages, verdict, criteria)
+        limits = review_information_density(plan, pages, verdict, criteria, base=plan_path.parent)
+        review_supporting_copy(pages, criteria, verdict)
+        check_pilot_questions(plan, plan_path.parent, questions, limits, criteria)
     if stage == 'reference-study' and fidelity_enabled(plan):
-        source_report(plan, plan_path.parent)
+        original = source_report(plan, plan_path.parent)
+        if passed:
+            require_study_members(plan, original)
         proof = (plan_path.parent / intake['reference_study']['fidelity_receipt']).read_bytes()
         snapshot['fidelity_report'] = proof.decode('utf-8')
-    return record(archive, stage, content_subject(plan, stage), current_content_version(plan, stage, review, artifact), review['reviewer'],
+    return record(archive, stage, content_subject(plan, stage), version, review['reviewer'],
                   'passed' if passed else 'returned', report.decode('utf-8'), requirements=requirements,
-                  response=response, artifacts={'review': review, **snapshot}, track_returns=True)
+                  response=response, artifacts={'review': review, 'rubric': rubric, **snapshot}, track_returns=True)
 
 
 def expansion_version(plan):
@@ -402,6 +453,7 @@ def archive_visual(root, stage, page, evidence, original, observation, *, review
     notes.extend(observation.get(CHECKLIST_KEY, {}).values())
     notes.extend(observation.get(PHOTO_CHECK_KEY, {}).values())
     notes.extend(observation.get(REF_CHECK_KEY, {}).values())
+    notes.extend(observation.get(READING_CHECKS, {}).values())
     if 'density' in observation:
         notes.append(observation['density'])
     requirements = [note['observation'] for note in notes if note['status'] == 'failed']

@@ -4,9 +4,11 @@ import argparse,hashlib,json,os,subprocess,sys
 from pathlib import Path
 from uuid import uuid4
 from verify_pptx import verify, verify_authored_content
+from editable_text import requests as text_frames
 from review_gate import require
 from plan_project import verify_build
 from east_asian_fonts import preserve_fonts, requested_fonts
+from edit_groups import expose_children, requested_groups
 from native_data_review import native_requirements
 from type_peers import published_peer_pages
 from ppt_master_runtime import inspect_ppt_master, resolve_ppt_master
@@ -40,11 +42,13 @@ def main():
     report=json.loads(report_file.read_text(encoding='utf-8'))
     if report.get('status')!='passed' or report.get('build_digest')!=m['build_digest']:raise ValueError('HTML check failed or is stale; rebuild/check before PPT export')
     require(root,'html')
+    frames = text_frames(root, m['pages'])
     font_selections = requested_fonts(root, m['pages'])
+    edit_groups = requested_groups(root, m['pages'])
     native = native_requirements(root, m, explicit=a.native_charts_and_tables)
     dest=(a.pptx or root/'template.pptx').resolve();dest.parent.mkdir(parents=True,exist_ok=True)
     if dest.exists():raise FileExistsError('Use a new PPTX filename for a revision; do not overwrite an open or unrelated presentation.')
-    checked_objects = font_selections or native or any(published_peer_pages(root).values())
+    checked_objects = frames or font_selections or edit_groups or native or any(published_peer_pages(root).values())
     export_path = dest.with_name(f'.{dest.stem}-export-{uuid4().hex}.pptx') if checked_objects else dest
     project=root/'project'
     env=os.environ.copy();env['PYTHONUTF8']='1'
@@ -53,14 +57,21 @@ def main():
     run('svg_quality_checker.py',project,'--quick-generate','--canonical-authoring','--stage','final','--json')
     native_args = ('--native-charts-and-tables',) if native else ()
     run('svg_to_pptx.py',project,'--quick-generate','--with-notes','--no-animations','--primary-language',json.loads((root/'project/style-profile.json').read_text(encoding='utf-8')).get('language','en-US'),*native_args,'-o',export_path)
-    preserve_fonts(export_path, font_selections)
+    preserve_fonts(export_path, font_selections, text_frames=frames)
+    expose_children(export_path, edit_groups)
     result=verify(export_path,len(m['pages']),m['canvas'],native_requirements=native)
+    if edit_groups:result['editable_children']=edit_groups
     if font_selections:result['east_asian_fonts']=font_selections
     if result['status']=='passed':
         try:
             verify_authored_content(root, m, result, pptx=export_path)
         except ValueError as error:
             result.update(status='failed', authored_content_error=str(error))
+    if result['status']=='passed':
+        from background_pixels import add_background_report
+        notice=add_background_report(export_path,result)
+        if notice:
+            print(notice,file=sys.stderr)
     (root/'pptx-report.json').write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding='utf-8')
     if result['status']!='passed':raise ValueError(result.get('authored_content_error', 'PPTX package verification failed'))
     if export_path != dest:
